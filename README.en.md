@@ -64,6 +64,27 @@ similar). Its settings reject requests sent by another site (origin checked,
 JSON required). Never publish the hook port: only containers on the same
 Docker network use it.
 
+## Android app
+
+A native app (Kotlin, Jetpack Compose, Material You: its colours follow the
+wallpaper on Android 12+), with what the page shows: overview, checked titles
+and their release-by-release detail, the queue, excluded titles, the log, the
+pace and exclusions. Android 8 or later. The app is in French.
+
+1. Download `delest-x.y.z.apk` from the
+   [Releases](https://github.com/lguerard/delest/releases) (tags `app-v…`)
+   and install it (allow unknown sources).
+2. Enter the page's address, e.g. `192.168.1.10:8098`.
+
+It talks to the page's API: same local network, or Tailscale. No address is
+built into the app, and the page must still never be exposed to the
+Internet. APKs are signed with a fixed key from the repository
+(`android/app/stable.keystore`), so a new version installs over the old one.
+
+Built by GitHub Actions (`.github/workflows/android.yml`); a release comes
+from an `app-v1.2.3` tag or from "Run workflow" with a version. Locally:
+`cd android && ./gradlew assembleRelease` (JDK 17, Android SDK).
+
 ## Running
 
 Image `ghcr.io/lguerard/delest:latest` (and `:sha-<commit>`), published on

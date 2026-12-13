@@ -1,0 +1,328 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package fr.guerard.delest.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import fr.guerard.delest.DelestViewModel
+import fr.guerard.delest.R
+import fr.guerard.delest.UiState
+import fr.guerard.delest.nowSec
+import kotlinx.coroutines.delay
+
+private enum class Tab(val label: String, @DrawableRes val icon: Int) {
+    Overview("Aperçu", R.drawable.ic_grid),
+    Checked("Vérifiés", R.drawable.ic_inbox),
+    Queue("File", R.drawable.ic_list),
+    Excluded("Exclus", R.drawable.ic_ban),
+    Journal("Journal", R.drawable.ic_pulse),
+}
+
+@Composable
+fun DelestApp(vm: DelestViewModel = viewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    if (state.server == null) SetupScreen(state, vm::connect) else MainScreen(state, vm)
+}
+
+// ---------------------------------------------------------------- First launch
+
+@Composable
+private fun SetupScreen(state: UiState, onConnect: (String) -> Unit) {
+    var address by rememberSaveable { mutableStateOf("") }
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Ico(R.drawable.ic_logo, Modifier.size(44.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
+            Spacer(Modifier.height(20.dp))
+            Text("Délest", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Allège la médiathèque : chaque film ou saison est remplacé par une release plus légère, " +
+                    "au contenu identique.",
+                style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 420.dp),
+            )
+            Spacer(Modifier.height(32.dp))
+            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = address, onValueChange = { address = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Adresse de la page Délest") },
+                    placeholder = { Text("192.168.1.10:8098") },
+                    leadingIcon = { Ico(R.drawable.ic_server) },
+                    singleLine = true, isError = state.setupError != null,
+                    supportingText = { Text(state.setupError ?: "Sur le réseau local ou via Tailscale (port DELEST_PORT, 8098 par défaut).") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (!state.connecting) onConnect(address) }),
+                )
+                Button(
+                    onClick = { onConnect(address) }, enabled = !state.connecting && address.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    if (state.connecting) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    } else Text("Se connecter")
+                }
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Ico(R.drawable.ic_alert, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "La page de Délest n'a pas de connexion : elle peut exclure des titres et changer le rythme. " +
+                                "Gardez-la sur le réseau local ou Tailscale, jamais exposée sur Internet.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Main screen
+
+@Composable
+private fun MainScreen(state: UiState, vm: DelestViewModel) {
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val tab = Tab.entries[tabIndex]
+    var query by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("") }
+    val filter = Filter(query, kind)
+    var now by remember { mutableDoubleStateOf(nowSec()) }
+    var pulling by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val uri = LocalUriHandler.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    // As on the page: data every minute while visible, times every 15 s.
+    LaunchedEffect(state.server) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                vm.load(false)
+                delay(60_000)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000)
+            now = nowSec()
+        }
+    }
+    LaunchedEffect(state.data) { now = nowSec() }
+    LaunchedEffect(state.loading) { if (!state.loading) pulling = false }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            vm.messageShown()
+        }
+    }
+    BackHandler(enabled = tab != Tab.Overview) { tabIndex = 0 }
+
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val d = state.data
+    Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                scrollBehavior = scroll,
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) { Ico(R.drawable.ic_logo, Modifier.size(20.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
+                        Text("Délest", fontWeight = FontWeight.SemiBold)
+                        if (d != null) {
+                            val (text, color) = stateOf(d)
+                            Surface(shape = CircleShape, color = color.copy(alpha = 0.14f)) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+                                    Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+                                }
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { pulling = true; vm.load(true) }, enabled = !state.loading) {
+                        if (state.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(painterResource(R.drawable.ic_refresh), contentDescription = "Actualiser", Modifier.size(22.dp))
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(painterResource(R.drawable.ic_more), contentDescription = "Plus", Modifier.size(22.dp))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Ouvrir la page web") },
+                                leadingIcon = { Ico(R.drawable.ic_external) },
+                                onClick = { menu = false; state.server?.let { runCatching { uri.openUri(it) } } },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Changer de serveur") },
+                                leadingIcon = { Ico(R.drawable.ic_server) },
+                                onClick = { menu = false; vm.forget() },
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEachIndexed { i, t ->
+                    NavigationBarItem(
+                        selected = tab == t,
+                        onClick = { tabIndex = i },
+                        label = { Text(t.label) },
+                        icon = {
+                            val n = when (t) {
+                                Tab.Overview -> d?.pending?.size ?: 0
+                                else -> 0
+                            }
+                            BadgedBox(badge = { if (n > 0) Badge { Text(n.toString()) } }) {
+                                Icon(painterResource(t.icon), contentDescription = null, Modifier.size(22.dp))
+                            }
+                        },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            if (d == null) {
+                LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
+            } else CompositionLocalProvider(LocalServer provides state.server) {
+                Column(Modifier.fillMaxSize()) {
+                    if (tab != Tab.Overview) FilterBar(filter) { query = it.query; kind = it.kind }
+                    PullToRefreshBox(
+                        isRefreshing = pulling && state.loading,
+                        onRefresh = { pulling = true; vm.load(true) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        when (tab) {
+                            Tab.Overview -> OverviewTab(
+                                d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
+                                onSeeChecked = { tabIndex = Tab.Checked.ordinal },
+                            )
+                            Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
+                            Tab.Queue -> QueueTab(d, filter, now, vm::exclude)
+                            Tab.Excluded -> ExcludedTab(d, filter, now, vm::exclude)
+                            Tab.Journal -> JournalTab(d, filter, now)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingOrError(state: UiState, onRetry: () -> Unit, onForget: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        if (state.error == null) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text("Chargement…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Ico(R.drawable.ic_alert, Modifier.size(40.dp), LocalStatus.current.bad)
+            Spacer(Modifier.height(12.dp))
+            Text("Chargement impossible", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(state.error, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                state.server ?: "", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onForget) { Text("Changer de serveur") }
+                Button(onClick = onRetry, enabled = !state.loading) { Text("Réessayer") }
+            }
+        }
+    }
+}
