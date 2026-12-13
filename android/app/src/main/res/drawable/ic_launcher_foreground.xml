@@ -1,29 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The same video, lighter: a small play triangle in the shadow of its
-     former size. Also the monochrome layer (themed icons keep the alpha). -->
+<!-- A feather: lighter files, same content. Also the monochrome layer, so
+     the icon follows Material You themed icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="2"
-        android:scaleY="2"
-        android:translateX="30"
-        android:translateY="30">
-        <path
-            android:fillAlpha="0.22"
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M6,3.5L21.5,12 6,20.5z"
-            android:strokeAlpha="0.35"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineJoin="round"
-            android:strokeWidth="2" />
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M8,9L13.5,12 8,15z"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineJoin="round"
-            android:strokeWidth="2.2" />
+        android:scaleX="2.5"
+        android:scaleY="2.5"
+        android:translateX="24"
+        android:translateY="24">
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:rotation="40">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M12,1.5C14.8,4 15.8,8 15.4,11.6L13.2,12.4L15.1,13.2C14.6,15.8 13.5,17.6 12,18.6C10.4,17.7 9.2,15.8 8.8,13.6C8.6,12 8.6,10.5 8.8,9.2L10.8,9.6L9.1,7.9C9.6,5.4 10.6,3.2 12,1.5Z"
+                android:strokeColor="#FFFFFFFF"
+                android:strokeLineJoin="round"
+                android:strokeWidth="0.8" />
+            <path
+                android:fillColor="#00000000"
+                android:pathData="M12,22.6L12,18"
+                android:strokeColor="#FFFFFFFF"
+                android:strokeLineCap="round"
+                android:strokeWidth="1.5" />
+        </group>
     </group>
 </vector>
