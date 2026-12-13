@@ -1,5 +1,7 @@
 # Délest
 
+*Français · [English](README.en.md)*
+
 Remplace un film ou une saison complète par une release **plus légère au
 contenu identique**, via Radarr et Sonarr. Ils ne remplacent jamais un
 fichier pour gagner de la place : Délest cherche, choisit, grabbe et importe
@@ -125,3 +127,7 @@ python -m delest --selftest     # vérifications sans réseau
 
 Extrait de `lguerard/flood-sync` (l'« allègement »), qui garde un client du
 hook.
+
+## Licence
+
+[MIT](LICENSE).
