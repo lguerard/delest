@@ -1,21 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The page's logo: an arrow going down onto a line (lighter). The 24-unit
-     icon is scaled into the 66dp safe zone of the 108dp adaptive icon. -->
+<!-- The same video, lighter: a small play triangle in the shadow of its
+     former size. Also the monochrome layer (themed icons keep the alpha). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="2.1"
-        android:scaleY="2.1"
-        android:translateX="28.8"
-        android:translateY="28.8">
+        android:scaleX="2"
+        android:scaleY="2"
+        android:translateX="30"
+        android:translateY="30">
         <path
-            android:fillColor="#00000000"
-            android:pathData="M12,3v13M6,10l6,6 6,-6M5,21h14"
+            android:fillAlpha="0.22"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6,3.5L21.5,12 6,20.5z"
+            android:strokeAlpha="0.35"
             android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M8,9L13.5,12 8,15z"
+            android:strokeColor="#FFFFFFFF"
             android:strokeLineJoin="round"
             android:strokeWidth="2.2" />
     </group>
