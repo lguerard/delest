@@ -77,7 +77,7 @@ private fun UmItem.uiKind() = if (kind == "movie") "movie" else "season"
 
 @Composable
 fun UnmanagedScreen(d: Overview, filter: Filter, vm: DelestViewModel) {
-    val all = d.unmanaged.items.filter { filter.matches(um.name, "", um.uiKind()) }
+    val all = d.unmanaged.items.filter { filter.matches(it.name, "", it.uiKind()) }
     val shown = all.filter { !it.hidden }
     val hidden = all.filter { it.hidden }
     LazyColumn(contentPadding = PADDING, verticalArrangement = Arrangement.spacedBy(12.dp)) {
