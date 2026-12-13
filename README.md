@@ -129,8 +129,12 @@ avec une version. En local : `cd android && ./gradlew assembleRelease`
 
 ## Lancer
 
-Image `ghcr.io/lguerard/delest:latest` (et `:sha-<commit>`), publiée à chaque
-commit sur `main`, après le selftest.
+Image `ghcr.io/lguerard/delest:latest` (et `:X.Y.Z`, `:sha-<commit>`),
+publiée après le selftest à chaque changement du serveur sur `main` : une
+nouvelle version `vX.Y.Z` (release GitHub, notes = le message du commit),
+inscrite dans l'image (`DELEST_VERSION`, étiquette OCI) pour les outils de
+mise à jour comme updock. Les étiquettes `app-v…` sont celles de
+l'application Android.
 
 ```yaml
 services:
