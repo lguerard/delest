@@ -90,7 +90,12 @@ puis l'ajoute à Radarr ou Sonarr **à ce dossier même**, avec le profil de
 qualité choisi, sans recherche, téléchargement ni déplacement. L'*arr
 reconnaît le fichier déjà là, et Délest le vérifie ensuite comme les autres.
 Un dossier qui contient plusieurs films est à séparer d'abord ; « masquer »
-le retire de la liste (rétablissable). Les fichiers posés directement à la
+le retire de la liste (rétablissable). Un dossier dont le nom porte l'id
+(`[tmdbid-N]`, `[tvdbid-N]`) d'un titre déjà suivi ailleurs est un
+**doublon** : rangé à part quand ce titre a son fichier (à masquer ou
+supprimer à la main) ; quand c'est un film suivi sans fichier,
+« Rattacher… » fait reprendre ce dossier à sa fiche Radarr, sans
+déplacement. Les fichiers posés directement à la
 racine, hors d'un dossier, n'y figurent pas.
 
 **Pas de connexion** : la page reste sur le réseau local, jamais exposée sur

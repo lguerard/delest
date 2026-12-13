@@ -91,7 +91,11 @@ adds it to Radarr or Sonarr **at that very folder**, with the chosen quality
 profile, without searching, downloading or moving anything. The *arr picks up
 the file already there, and Délest then checks it like any other title. A
 folder holding several movies must be split first; "masquer" hides it from
-the list (restorable). Files lying directly in a root folder, outside a
+the list (restorable). A folder whose name carries the id (`[tmdbid-N]`,
+`[tvdbid-N]`) of a title already tracked elsewhere is a **duplicate**: listed
+apart when that title has its file (hide it, or delete it by hand); when it is
+a movie tracked without a file, "Rattacher…" makes its Radarr entry take this
+folder, without moving anything. Files lying directly in a root folder, outside a
 folder, are not listed.
 
 **No login**: keep the page on the local network, never exposed to the

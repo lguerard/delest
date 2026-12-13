@@ -78,8 +78,17 @@ data class Guard(
     val minFreeGb: Double?, val waiting: List<String>, val stale: Boolean, val received: Double?,
 )
 
+/** The title an unmanaged folder duplicates: tracked by the *arr, at another folder. */
+data class UmDup(val title: String, val path: String, val hasFile: Boolean, val size: Double)
+
 /** A folder in a Radarr/Sonarr root folder that neither tracks; kind is "movie" or "series". */
-data class UmItem(val kind: String, val app: String, val name: String, val path: String, val hidden: Boolean)
+data class UmItem(
+    val kind: String, val app: String, val name: String, val path: String, val hidden: Boolean,
+    val duplicate: UmDup? = null,
+) {
+    /** Already tracked elsewhere with its file: nothing to adopt. */
+    val isDup: Boolean get() = duplicate?.hasFile == true
+}
 
 data class Unmanaged(val items: List<UmItem> = emptyList(), val errors: Map<String, String> = emptyMap())
 
@@ -88,7 +97,9 @@ data class UmFile(val name: String, val size: Double)
 /** A TMDb (movie) or TVDB (series) title the folder may be. */
 data class UmMatch(
     val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String,
-    val inLibrary: Boolean, val libraryPath: String?,
+    val inLibrary: Boolean, val libraryPath: String?, val hasFile: Boolean?,
+    /** A movie Radarr tracks without a file: its entry can take this folder. */
+    val relink: Boolean,
 )
 
 /** What POST /api/unmanaged/lookup returns. */
@@ -109,6 +120,8 @@ data class UmLookup(
                         id = id, title = m.str("title") ?: "", year = m.dbl("year")?.toInt(),
                         poster = m.str("poster"), overview = m.str("overview") ?: "",
                         inLibrary = m.bool("in_library"), libraryPath = m.str("library_path"),
+                        hasFile = if (m.has("has_file") && !m.isNull("has_file")) m.optBoolean("has_file") else null,
+                        relink = m.bool("relink"),
                     )
                 },
                 profiles = j.arr("profiles").objects().mapNotNull { p ->
@@ -193,6 +206,9 @@ data class Overview(
                             UmItem(
                                 kind = it.str("kind") ?: "movie", app = it.str("app") ?: "",
                                 name = it.str("name") ?: "", path = it.str("path") ?: "", hidden = it.bool("hidden"),
+                                duplicate = it.obj("duplicate")?.let { d ->
+                                    UmDup(d.str("title") ?: "", d.str("path") ?: "", d.bool("has_file"), d.dbl("size") ?: 0.0)
+                                },
                             )
                         },
                         errors = u.obj("errors").strMap(),

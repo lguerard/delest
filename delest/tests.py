@@ -876,4 +876,78 @@ def selftest() -> None:
         finally:
             state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = um_saved
 
+    # doublons : un dossier non suivi dont l'id est déjà dans Radarr/Sonarr
+    assert um.folder_id("movie", "Astérix - Le Domaine des dieux (2014) [tmdbid-170522]") == 170522
+    assert um.folder_id("movie", "Dune {tmdb-438631}") == 438631 and um.folder_id("movie", "Dune (2021)") is None
+    assert um.folder_id("series", "Severance [tvdbid-371980]") == 371980
+    dup_calls = []
+    lib = {170522: {"id": 9, "tmdbId": 170522, "title": "Astérix : Le Domaine des dieux", "year": 2014,
+                    "path": "/media/MOVIES/Asterix Le Domaine des dieux (2014) [tmdbid-170522]",
+                    "hasFile": True, "sizeOnDisk": 8 * G, "qualityProfileId": 7},
+           550: {"id": 11, "tmdbId": 550, "title": "Fight Club", "year": 1999,
+                 "path": "/media/MOVIES/Fight Club (1999)", "hasFile": False, "qualityProfileId": 7}}
+
+    def dup_arr(target, method, path, **kw):
+        p = kw.get("params") or {}
+        dup_calls.append((method, path, p, kw.get("json")))
+        if path == "/api/v3/rootfolder" and target[0] == "Radarr":
+            return [{"path": "/media/MOVIES", "unmappedFolders": [
+                {"name": n, "path": "/media/MOVIES/" + n} for n in (
+                    "Astérix - Le Domaine des dieux (2014) [tmdbid-170522]",
+                    "Fight Club (1999) [tmdbid-550]", "Inconnu (2001)")]}]
+        if path == "/api/v3/rootfolder":
+            return [{"path": "/media/SHOWS", "unmappedFolders": [
+                {"name": "Severance [tvdbid-371980]", "path": "/media/SHOWS/Severance [tvdbid-371980]"}]}]
+        if path == "/api/v3/movie" and method == "get":
+            return list(lib.values())
+        if path == "/api/v3/series":
+            return [{"id": 3, "tvdbId": 371980, "title": "Severance", "path": "/media/SHOWS/Severance",
+                     "statistics": {"episodeFileCount": 19, "sizeOnDisk": 90 * G}}]
+        if path.startswith("/api/v3/movie/") and method == "get" and path[14:].isdigit():
+            return next((dict(m) for m in lib.values() if m["id"] == int(path[14:])), None)
+        if path == "/api/v3/manualimport":
+            return [{"path": p["folder"] + "/f.mkv", "relativePath": "f.mkv", "size": 4 * G}]
+        if path == "/api/v3/movie/lookup":
+            return [{k: v for k, v in lib[int(p["term"][5:])].items() if k != "id"}] \
+                if p["term"].startswith("tmdb:") else []
+        if path == "/api/v3/movie/lookup/tmdb":
+            return dict(lib[p["tmdbId"]])
+        if path == "/api/v3/qualityprofile":
+            return [{"id": 7, "name": "UHD"}]
+        return {}
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim.json"
+            common.RADARR, common.SONARR = ("Radarr", "http://r", "k"), ("Sonarr", "http://s", "k")
+            common.arr_api = dup_arr
+            items = {i["name"]: i for i in um.unmanaged_overview()["items"]}
+            d = items["Astérix - Le Domaine des dieux (2014) [tmdbid-170522]"]["duplicate"]
+            assert d["has_file"] and d["size"] == 8 * G and d["path"].endswith("Asterix Le Domaine des dieux (2014) [tmdbid-170522]")
+            assert items["Fight Club (1999) [tmdbid-550]"]["duplicate"]["has_file"] is False
+            assert items["Inconnu (2001)"]["duplicate"] is None
+            assert items["Severance [tvdbid-371980]"]["duplicate"]["has_file"]
+            look = um.unmanaged_lookup("movie", "/media/MOVIES/Astérix - Le Domaine des dieux (2014) [tmdbid-170522]")
+            assert look["query"] == "tmdb:170522" and look["duplicate"]["has_file"]
+            m = look["matches"][0]          # dans la bibliothèque : par l'id, même sans « id » dans la réponse
+            assert m["in_library"] and m["has_file"] and not m["relink"]
+            try:
+                um.unmanaged_adopt("movie", "/media/MOVIES/Astérix - Le Domaine des dieux (2014) [tmdbid-170522]",
+                                   170522, 7)
+                raise AssertionError("doublon refusé attendu")
+            except ValueError as exc:
+                assert "doublon" in str(exc)
+            assert not [c for c in dup_calls if c[0] in ("put", "post")]
+            fc = um.unmanaged_lookup("movie", "/media/MOVIES/Fight Club (1999) [tmdbid-550]")["matches"][0]
+            assert fc["in_library"] and fc["relink"]
+            res = um.unmanaged_adopt("movie", "/media/MOVIES/Fight Club (1999) [tmdbid-550]", 550, 7)
+            writes = [c for c in dup_calls if c[0] in ("put", "post")]
+            assert writes[0][:3] == ("put", "/api/v3/movie/11", {"moveFiles": "false"})
+            assert writes[0][3]["path"] == "/media/MOVIES/Fight Club (1999) [tmdbid-550]"
+            assert writes[0][3]["id"] == 11 and writes[0][3]["rootFolderPath"] == "/media/MOVIES"
+            assert writes[1][3] == {"name": "RescanMovie", "movieId": 11} and len(writes) == 2
+            assert res == {"label": "Fight Club (1999)", "app": "Radarr", "id": 11}
+            assert load_slim_history()["events"][0]["result"] == "adopted"
+        finally:
+            state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = um_saved
+
     print("selftest OK")
