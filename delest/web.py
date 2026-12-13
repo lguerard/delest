@@ -1,0 +1,213 @@
+"""The page (LAN, no login): overview, pace, exclusions."""
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Dict, Optional
+
+from . import common, state
+from .common import env, log
+from .state import (
+    load_slim_history, load_slim_state, _slim_alerts, SLIM_CONTENT_MIN_SCORE,
+    SLIM_FAILED_RETRY_HOURS, _SLIM_HIST_LOCK, SLIM_INTERVAL_BOUNDS,
+    SLIM_INTERVAL_ENV, _SLIM_LOCK, SLIM_MAX_PENDING, _slim_paused_since,
+    SLIM_RATIO, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
+    slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
+)
+from .rules import (
+    _resolution, slim_floors, slim_movie_status, _slim_poster,
+    slim_season_status,
+)
+from .engine import slim_set_interval, _slim_settings_file, slim_sonarr_v5
+from .hooks import guard_feed_snapshot
+
+
+# La page (LAN, sans connexion) : lecture, rythme, exclusions
+
+SLIM_UI_PORT = int(env("DELEST_PORT", "8098") or 0)
+
+
+def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
+    """Tout ce que montre l'interface : réglages, état, file d'attente, exclus,
+    historique. Lecture seule : ne lance aucune recherche d'indexeur."""
+    now = time.time() if now is None else now
+    if not refresh and _slim_ui_cache.get("at", 0) > now - SLIM_UI_CACHE_SECONDS:
+        return _slim_ui_cache["data"]
+    with _SLIM_LOCK:
+        st = load_slim_state()
+    with _SLIM_HIST_LOCK:
+        hist = load_slim_history()
+    rows, errors = [], {}
+    for kind, target in (("movie", common.RADARR), ("season", common.SONARR)):
+        if not (target[1] and target[2]):
+            continue
+        try:
+            floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
+            if kind == "movie":
+                for m in common.arr_api(target, "get", "/api/v3/movie") or []:
+                    status, reason, weight = slim_movie_status(m, st, floors, now)
+                    f = m.get("movieFile") or {}
+                    rows.append({"key": f"movie:{m.get('id')}", "kind": kind,
+                                 "exclude_key": f"movie:{m.get('id')}",
+                                 "exclude_label": f"{m.get('title')} ({m.get('year')})",
+                                 "label": f"{m.get('title')} ({m.get('year')})",
+                                 "status": status, "reason": reason, "weight": round(weight, 2),
+                                 "size": f.get("size") or 0, "resolution": _resolution(f),
+                                 "slug": m.get("titleSlug"), "poster": _slim_poster(m)})
+            else:
+                anime_ok = slim_sonarr_v5(target)
+                for se in common.arr_api(target, "get", "/api/v3/series") or []:
+                    for season in se.get("seasons") or []:
+                        n = season.get("seasonNumber") or 0
+                        status, reason, weight = slim_season_status(se, season, st, floors,
+                                                                    now, anime_ok)
+                        rows.append({"key": f"season:{se.get('id')}:{n}", "kind": kind,
+                                     "exclude_key": f"series:{se.get('id')}",
+                                     "exclude_label": str(se.get("title")),
+                                     "label": f"{se.get('title')} S{n:02d}",
+                                     "status": status, "reason": reason,
+                                     "weight": round(weight, 2),
+                                     "size": (season.get("statistics") or {}).get("sizeOnDisk") or 0,
+                                     "slug": se.get("titleSlug"), "poster": _slim_poster(se)})
+        except Exception as exc:
+            errors[target[0]] = str(exc)
+    for kind in ("movie", "season"):
+        queue = sorted((r for r in rows if r["kind"] == kind and r["status"] == "candidate"),
+                       key=lambda r: -r["weight"])
+        for i, r in enumerate(queue, 1):
+            r["rank"] = i
+    for r in rows:
+        r["checked_at"] = st["checked"].get(r["key"])
+        r["hand_excluded"] = r["exclude_key"] in st["excluded"]
+    data = {
+        "generated": now,
+        "settings": {"enabled": state.SLIM_ENABLED, "ratio": SLIM_RATIO,
+                     "interval_min": state.SLIM_INTERVAL / 60, "interval_env_min": SLIM_INTERVAL_ENV / 60,
+                     "interval_overridden": state.SLIM_INTERVAL != SLIM_INTERVAL_ENV
+                     or _slim_settings_file().exists(),
+                     "interval_bounds": list(SLIM_INTERVAL_BOUNDS),
+                     "recheck_days": SLIM_RECHECK_DAYS,
+                     "max_pending": SLIM_MAX_PENDING, "season_min_age_days": SLIM_SEASON_MIN_AGE_DAYS,
+                     "failed_retry_hours": SLIM_FAILED_RETRY_HOURS,
+                     "content_min_score": SLIM_CONTENT_MIN_SCORE, "score_slack": SLIM_SCORE_SLACK},
+        "status": {"last_tick": state._slim_last or None,
+                   "next_tick": (state._slim_last + state.SLIM_INTERVAL) if state._slim_last else None,
+                   "running": bool(state._slim_thread and state._slim_thread.is_alive()),
+                   "next_kind": st["next"], "paused": dict(_slim_paused_since),
+                   "alerts": dict(_slim_alerts), "errors": errors,
+                   "full": len(st["pending"]) >= SLIM_MAX_PENDING},
+        "pending": list(st["pending"].values()),
+        "rows": rows,
+        "titles": hist["titles"],
+        "events": hist["events"],
+    }
+    _slim_ui_cache.update(at=now, data=data)
+    return data
+
+
+# Page de l'interface : tout le contenu venu des *arr/indexeurs y est inséré
+# en texte (textContent), jamais en HTML.
+SLIM_UI_HTML = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
+
+
+def slim_ui_server(port: int):
+    """Serveur HTTP de Délest : / et /api/slim en lecture, /api/settings pour le
+    rythme, /api/exclude pour exclure ou rétablir un film ou une série."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            import gzip
+
+            self.send_response(code)
+            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                body = gzip.compress(body)
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'unsafe-inline'; "
+                             "style-src 'unsafe-inline'; img-src https: data:; "
+                             "connect-src 'self'; frame-ancestors 'none'")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802
+            path, _, query = self.path.partition("?")
+            if path in ("/", "/index.html"):
+                self._send(200, SLIM_UI_HTML.encode(), "text/html; charset=utf-8")
+            elif path == "/api/slim":
+                try:
+                    data = dict(slim_overview(refresh="refresh=1" in query.split("&")))
+                    data["seedbox_guard"] = guard_feed_snapshot()
+                    self._send(200, json.dumps(data, ensure_ascii=False).encode(),
+                               "application/json; charset=utf-8")
+                except Exception as exc:
+                    self._send(500, json.dumps({"error": str(exc)}).encode(),
+                               "application/json; charset=utf-8")
+            else:
+                self._send(404, b"not found", "text/plain; charset=utf-8")
+
+        do_HEAD = do_GET
+
+        def do_POST(self):  # noqa: N802
+            """Le rythme (/api/settings) et les exclusions (/api/exclude).
+            Protégés contre les requêtes envoyées par un autre site (CSRF) :
+            JSON obligatoire (le navigateur ne l'envoie pas d'ailleurs sans
+            pré-vérification, refusée ici) et origine égale à la page."""
+            reply = lambda code, obj: self._send(code, json.dumps(obj, ensure_ascii=False).encode(),
+                                                 "application/json; charset=utf-8")
+            route = self.path.partition("?")[0]
+            if route not in ("/api/settings", "/api/exclude"):
+                return self._send(404, b"not found", "text/plain; charset=utf-8")
+            origin, host = self.headers.get("Origin"), self.headers.get("Host") or ""
+            if (origin and origin not in (f"http://{host}", f"https://{host}")) or \
+                    (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
+                return reply(403, {"error": "origine refusée"})
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return reply(415, {"error": "JSON attendu"})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= 1024:
+                    raise ValueError("requête vide ou trop longue")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("objet JSON attendu")
+                if route == "/api/exclude":
+                    if not isinstance(body.get("excluded"), bool):
+                        raise ValueError("excluded (true/false) attendu")
+                    changed = slim_set_excluded(body.get("key"), body["excluded"],
+                                                body.get("label") or "")
+                    return reply(200, {"key": body["key"], "excluded": body["excluded"],
+                                       "changed": changed})
+                if "interval_min" not in body:
+                    raise ValueError("interval_min attendu")
+                slim_set_interval(body["interval_min"])
+            except ValueError as exc:      # JSONDecodeError en hérite
+                return reply(400, {"error": str(exc)})
+            except Exception as exc:
+                return reply(500, {"error": str(exc)})
+            reply(200, {"interval_min": state.SLIM_INTERVAL / 60})
+
+        def log_message(self, *args):     # pas de journal par requête
+            pass
+
+    return ThreadingHTTPServer(("", port), Handler)
+
+
+def slim_ui_start() -> None:
+    if SLIM_UI_PORT <= 0:
+        return
+    try:
+        server = slim_ui_server(SLIM_UI_PORT)
+    except OSError as exc:
+        log(f"page: port {SLIM_UI_PORT} unavailable ({exc}), no page")
+        return
+    threading.Thread(target=server.serve_forever, name="slim-ui", daemon=True).start()
+    log(f"page: http://<server>:{SLIM_UI_PORT}/ (LAN only, no login; settings: the interval, titles excluded by hand)")

@@ -1,0 +1,127 @@
+# Délest
+
+Remplace un film ou une saison complète par une release **plus légère au
+contenu identique**, via Radarr et Sonarr. Ils ne remplacent jamais un
+fichier pour gagner de la place : Délest cherche, choisit, grabbe et importe
+par-dessus l'ancien fichier.
+
+- **Un titre à la fois**, le plus lourd par minute d'abord (films et saisons
+  en alternance), toutes les `DELEST_INTERVAL_MINUTES`. Un titre vérifié sans
+  résultat est revu après `DELEST_RECHECK_DAYS`.
+- **Même contenu** : la VF dans un profil MULTi (dans un profil VO, une VO
+  seule peut remplacer une MULTi et inversement), 2160p, HDR, la même version
+  (director's cut, extended… lus dans le nom, et durée réelle comparée à TMDb
+  pour un fichier au nom muet), jamais plus courte. Score à moins de 400 de
+  l'actuel, sinon Radarr/Sonarr reprendraient l'ancienne release.
+- **Au plus `DELEST_RATIO`** de la taille actuelle (60 % par défaut), et
+  jamais sous le plancher de taille de la qualité.
+- **Prudent avec les indexeurs** : en pause tant qu'un indexeur est en échec
+  (santé Radarr/Sonarr), un titre dont la recherche échoue est mis de côté
+  24 h, une seule alerte par souci. Animes exclus avec Sonarr v4 (il cherche
+  une saison d'anime épisode par épisode : des centaines de requêtes).
+- Au plus `DELEST_MAX_PENDING` remplacements en cours ; un remplacement jamais
+  arrivé en 7 jours est abandonné.
+
+## Imports
+
+Radarr/Sonarr refusent le fichier plus léger (« pas une amélioration ») ;
+Délest l'importe de force (commande `ManualImport`), de deux façons :
+
+- **File d'attente** (`DELEST_QUEUE_IMPORT=true`, par défaut) : téléchargé
+  par le client de Radarr/Sonarr, le remplacement reste bloqué dans leur file ;
+  Délest l'y trouve (toutes les 2 min) et l'importe par son hash.
+- **Hook** (`DELEST_HOOK_PORT`, 8090 dans l'image) : un outil qui rapatrie les
+  téléchargements lui-même (flood-sync, depuis une seedbox) passe chaque
+  téléchargement arrivé :
+
+  | Requête | Réponse |
+  |---|---|
+  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "pending": [hashes]}` |
+  | `POST /hook/sync` `{"seedbox_guard": {...}}` (facultatif) | `{"pending": [hashes]}` |
+
+  `imported: false` : pas un remplacement attendu, l'import normal suit.
+  `pending` : les remplacements attendus, pour les retenir si Délest ne
+  répond plus. `seedbox_guard` : l'état du garde-fou de place de la seedbox,
+  affiché dans la page (sans nouvelles depuis 15 min, elle le dit).
+
+Les deux voies peuvent tourner ensemble : un remplacement n'est importé
+qu'une fois.
+
+## La page
+
+Sur `DELEST_PORT` (8098) : titres vérifiés et pourquoi rien n'a été pris,
+release par release, file d'attente, remplacements en cours, exclus,
+journal, état de la seedbox (avec le hook). Réglages : le rythme, et les
+titres exclus à la main (un film, ou une série entière depuis l'une de ses
+saisons, rétablissables dans « Exclus »).
+
+**Pas de connexion** : la page reste sur le réseau local, jamais exposée sur
+Internet sans une authentification devant (Cloudflare Access ou
+équivalent). Ses réglages refusent les requêtes envoyées par un autre site
+(origine vérifiée, JSON obligatoire). Le port du hook ne se publie jamais :
+seuls les conteneurs du même réseau docker l'utilisent.
+
+## Lancer
+
+Image `ghcr.io/lguerard/delest:latest` (et `:sha-<commit>`), publiée à chaque
+commit sur `main`, après le selftest.
+
+```yaml
+services:
+  delest:
+    image: ghcr.io/lguerard/delest:latest
+    environment:
+      - DELEST_ENABLED=true
+      - RADARR_URL=http://radarr:7878
+      - RADARR_API_KEY=${RADARR_API_KEY}
+      - SONARR_URL=http://sonarr:8989
+      - SONARR_API_KEY=${SONARR_API_KEY}
+      - TZ=Europe/Paris
+    volumes:
+      - ./config/delest:/config
+    ports:
+      - "8098:8098"          # la page, LAN ; 8090 (hook) jamais publié
+    restart: unless-stopped
+```
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DELEST_ENABLED` | `false` | `false` : la page seule, aucune recherche |
+| `RADARR_URL`, `RADARR_API_KEY` | | Radarr (films) ; vide = pas de films |
+| `SONARR_URL`, `SONARR_API_KEY` | | Sonarr (saisons) ; vide = pas de séries |
+| `DELEST_INTERVAL_MINUTES` | `30` | un titre vérifié par intervalle (réglable dans la page, 5 à 720) |
+| `DELEST_RATIO` | `0.6` | taille maximale du remplacement, part de l'actuelle |
+| `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
+| `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
+| `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus |
+| `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
+| `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
+| `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |
+| `DELEST_CONFIG_DIR` | `/config` | état, historique, réglages, exclus |
+| `DELEST_LEGACY_DIR` | | état à reprendre une fois (celui de l'allègement de flood-sync) |
+| `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | notifications ntfy ; sujet vide = aucune |
+| `NTFY_EVENTS` | `slim` | `slim` : remplacements, rien de plus léger, alertes |
+
+## Code
+
+| Module | Rôle |
+|---|---|
+| `common` | variables d'environnement, journal, API Radarr/Sonarr, ntfy |
+| `state` | réglages, état, exclus, historique |
+| `rules` | quels titres vérifier, quelle release garde le même contenu |
+| `engine` | vérification d'un titre : recherche, grab, alertes, rythme |
+| `importer` | imports (hook, file d'attente), reprise d'un ancien état |
+| `hooks` | serveur du hook, état de seedbox-guard reçu |
+| `web` | la page et son API (`ui.html`) |
+| `cli` | boucle principale, ligne de commande |
+| `tests` | selftest |
+
+```bash
+pip install .
+python -m delest --selftest     # vérifications sans réseau
+```
+
+## Origine
+
+Extrait de `lguerard/flood-sync` (l'« allègement »), qui garde un client du
+hook.

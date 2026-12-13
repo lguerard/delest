@@ -1,0 +1,404 @@
+"""Rules: which titles to check, which release keeps the same content."""
+
+import re
+from typing import Dict, Optional, Set, Tuple
+
+from .common import fmt_size
+from .state import (
+    SLIM_CONTENT_CFS, SLIM_CONTENT_LABELS, SLIM_CONTENT_MIN_SCORE,
+    SLIM_FAILED_RETRY_HOURS, SLIM_RATIO, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK,
+    SLIM_SEASON_MIN_AGE_DAYS,
+)
+
+
+# Règles : quels titres vérifier, quelle release garde le même contenu
+
+def _slim_poster(item: Dict) -> str:
+    for img in item.get("images") or []:
+        url = img.get("remoteUrl") or ""
+        if img.get("coverType") == "poster" and url.startswith("https://"):
+            return url
+    return ""
+
+
+def slim_rate(size_bytes, minutes) -> float:
+    """Débit en Mo par minute (0 si inconnu)."""
+    try:
+        return float(size_bytes) / 1e6 / float(minutes) if minutes else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def slim_floors(qdefs: list) -> Dict[int, float]:
+    """Plus petit minimum (Mo/min) par résolution, d'après les qualités de l'*arr.
+
+    Un minimum à 0 n'est pas un plancher : c'est « pas de minimum ». Radarr
+    en met à BR-DISK et Raw-HD, classées 1080p ; les compter faisait un
+    plancher 1080p de 0, et chaque film 1080p était exclu (« plancher
+    inconnu »).
+    """
+    floors: Dict[int, float] = {}
+    for q in qdefs or []:
+        res = ((q.get("quality") or {}).get("resolution")) or 0
+        try:
+            low = float(q.get("minSize") or 0)
+        except (TypeError, ValueError):
+            continue
+        if res in (1080, 2160) and low > 0:
+            floors[res] = min(floors.get(res, 1e9), low)
+    return floors
+
+
+def _cf_names(item: Dict) -> Set[str]:
+    return {c.get("name") for c in item.get("customFormats") or [] if c.get("name")}
+
+
+def _resolution(item: Dict) -> int:
+    return (((item.get("quality") or {}).get("quality") or {}).get("resolution")) or 0
+
+
+def _slim_state_status(key: str, st: Dict, now: float) -> Optional[Tuple[str, str]]:
+    """Pure : titre en cours de remplacement, mis de côté ou vérifié récemment."""
+    if any(p.get("key") == key for p in st["pending"].values()):
+        return "pending", "remplacement en cours"
+    if key in st.get("failed", {}) and now - st["failed"][key] < SLIM_FAILED_RETRY_HOURS * 3600:
+        return "failed", "recherche en échec, mis de côté 24 h"
+    if key in st["checked"] and now - st["checked"][key] < SLIM_RECHECK_DAYS * 86400:
+        return "checked", f"vérifié, revu après {SLIM_RECHECK_DAYS:g} jours"
+    return None
+
+
+def slim_movie_status(m: Dict, st: Dict, floors: Dict[int, float],
+                      now: float) -> Tuple[str, str, float]:
+    """Pure : (statut, raison, lourdeur) d'un film ; « candidate » = à vérifier.
+
+    Lourdeur : Mo par minute rapportés au plancher de sa résolution.
+    """
+    f = m.get("movieFile") or {}
+    if f"movie:{m.get('id')}" in st.get("excluded", {}):
+        return "excluded", "exclu à la main", 0.0
+    if not m.get("monitored"):
+        return "excluded", "non surveillé", 0.0
+    if not (m.get("hasFile") and f.get("size")):
+        return "excluded", "pas de fichier", 0.0
+    rate = slim_rate(f.get("size"), m.get("runtime"))
+    floor = floors.get(_resolution(f)) or min(floors.values() or [0]) or 0
+    weight = rate / floor if rate and floor else 0.0
+    known = _slim_state_status(f"movie:{m.get('id')}", st, now)
+    if known:
+        return known[0], known[1], weight
+    if not rate:
+        return "excluded", "durée inconnue (Radarr)", 0.0
+    if not floor:
+        return "excluded", ("plancher inconnu : aucune taille minimale réglée dans "
+                            "Radarr (Settings > Quality)"), 0.0
+    if rate * SLIM_RATIO < floor:     # même 40 % plus léger, ce serait sous le plancher
+        return "excluded", (f"déjà léger ({rate:.0f} Mo/min, plancher {floor:.0f} : "
+                            f"{SLIM_RATIO:.0%} passerait dessous)"), weight
+    return "candidate", "à vérifier", weight
+
+
+def slim_movie_candidates(movies: list, st: Dict, floors: Dict[int, float],
+                          now: float) -> list:
+    """Films à vérifier, du plus lourd (Mo/min rapporté au plancher) au plus léger."""
+    out = []
+    for m in movies:
+        status, _, weight = slim_movie_status(m, st, floors, now)
+        if status == "candidate":
+            out.append((weight, f"movie:{m.get('id')}", m))
+    return [(k, m) for _, k, m in sorted(out, key=lambda x: -x[0])]
+
+
+def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float],
+                       now: float, anime_ok: bool = False) -> Tuple[str, str, float]:
+    """Pure : (statut, raison, lourdeur) d'une saison ; « candidate » = à vérifier.
+
+    Animes exclus sauf `anime_ok` : Sonarr v4 cherche une saison d'anime
+    épisode par épisode (SearchAnimeSeason), soit ~8 requêtes par épisode et
+    par indexeur -- 200 pour une saison de 24, ce qui dépasse le délai de
+    5 min et déclenche les limites des trackers (CZTeam « Rate limit
+    reached », 11/12/2026). La v5 ne le fait plus pour une saison diffusée.
+    """
+    from datetime import datetime
+
+    low = min(floors.values() or [0]) or 0
+    runtime = s.get("runtime") or 0
+    n = season.get("seasonNumber") or 0
+    stats = season.get("statistics") or {}
+    files, total = stats.get("episodeFileCount") or 0, stats.get("totalEpisodeCount") or 0
+    if f"series:{s.get('id')}" in st.get("excluded", {}):
+        return "excluded", "exclu à la main (série entière)", 0.0
+    if not s.get("monitored"):
+        return "excluded", "série non surveillée", 0.0
+    if not runtime:
+        return "excluded", "durée des épisodes inconnue (Sonarr)", 0.0
+    if not low:
+        return "excluded", ("plancher inconnu : aucune taille minimale réglée dans "
+                            "Sonarr (Settings > Quality)"), 0.0
+    if s.get("seriesType") == "anime" and not anime_ok:
+        return "excluded", "anime (Sonarr v4 : une recherche par épisode)", 0.0
+    if n < 1:
+        return "excluded", "épisodes spéciaux", 0.0
+    if not season.get("monitored"):
+        return "excluded", "saison non surveillée", 0.0
+    if not files or files != total:
+        return "excluded", f"saison incomplète ({files}/{total})", 0.0
+    if stats.get("nextAiring"):
+        return "excluded", "en cours de diffusion", 0.0    # le pack n'existe pas encore
+    try:
+        prev = stats.get("previousAiring")
+        age = now - datetime.fromisoformat(prev.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        age = 0
+    if age < SLIM_SEASON_MIN_AGE_DAYS * 86400:
+        return "excluded", f"terminée depuis moins de {SLIM_SEASON_MIN_AGE_DAYS:g} jours", 0.0
+    rate = slim_rate(stats.get("sizeOnDisk"), runtime * files)
+    weight = rate / low
+    known = _slim_state_status(f"season:{s.get('id')}:{n}", st, now)
+    if known:
+        return known[0], known[1], weight
+    if rate * SLIM_RATIO < low:
+        return "excluded", (f"déjà léger ({rate:.0f} Mo/min, plancher {low:.0f} : "
+                            f"{SLIM_RATIO:.0%} passerait dessous)"), weight
+    return "candidate", "à vérifier", weight
+
+
+def slim_season_candidates(series: list, st: Dict, floors: Dict[int, float],
+                           now: float, anime_ok: bool = False) -> list:
+    """Saisons complètes et terminées à vérifier, de la plus lourde à la plus légère."""
+    out = []
+    for s in series:
+        for season in s.get("seasons") or []:
+            status, _, weight = slim_season_status(s, season, st, floors, now, anime_ok)
+            if status == "candidate":
+                n = season.get("seasonNumber") or 0
+                out.append((weight, f"season:{s.get('id')}:{n}", s, n))
+    return [(k, s, n) for _, k, s, n in sorted(out, key=lambda x: -x[0])]
+
+
+def _slim_rejection_ok(reasons) -> bool:
+    """Seules les raisons « le fichier présent est déjà aussi bien » sont admises."""
+    for r in reasons or []:
+        r = str(r).lower()
+        if "queue" in r or "blocklist" in r:
+            return False
+        if not ("existing file" in r or "upgrade" in r or "cutoff" in r):
+            return False
+    return True
+
+
+def slim_content(profile: Optional[Dict]) -> Set[str]:
+    """Pure : formats de contenu à ne jamais perdre pour ce profil.
+
+    Ceux que le profil note au moins ``SLIM_CONTENT_MIN_SCORE`` : dans un
+    profil VO, la VF (50) n'en fait pas partie, une VO seule plus légère
+    peut donc remplacer une MULTi. Profil illisible : tous (prudence).
+    """
+    items = (profile or {}).get("formatItems") or []
+    if not items:
+        return set(SLIM_CONTENT_CFS)
+    scores = {i.get("name"): i.get("score") or 0 for i in items}
+    return {c for c in SLIM_CONTENT_CFS if scores.get(c, 0) >= SLIM_CONTENT_MIN_SCORE}
+
+
+# Mots qui désignent une autre version du film (plus longue ou remontée), lus
+# dans l'édition que Radarr extrait du nom (pas Remastered, IMAX, Theatrical,
+# Anniversary : même montage).
+_CUT_WORDS = {"extended": "extended", "director": "directors", "directors": "directors",
+              "uncut": "uncut", "unrated": "unrated", "uncensored": "uncensored",
+              "final": "final", "ultimate": "ultimate", "redux": "redux",
+              "special": "special", "assembly": "assembly", "recut": "recut",
+              "despecialized": "despecialized"}
+# Fichier plus long que la durée TMDb d'au moins ça : version longue, même si
+# son nom ne le dit pas.
+SLIM_LONG_CUT_MINUTES = 5
+SLIM_LONG_CUT_SHARE = 0.05
+
+
+def _cut_key(edition: Optional[str]) -> Set[str]:
+    """Pure : la version (director's cut, extended...) d'une édition Radarr."""
+    words = re.findall(r"[a-z]+", str(edition or "").lower().replace("'", ""))
+    return {_CUT_WORDS[w] for w in words if w in _CUT_WORDS}
+
+
+def _runtime_minutes(media_runtime) -> float:
+    """Pure : « 2:43:12 » / « 43:12 » (MediaInfo de Radarr) -> minutes ; 0 si illisible."""
+    try:
+        parts = [float(x) for x in str(media_runtime or "").split(":")]
+    except ValueError:
+        return 0.0
+    if len(parts) == 3:
+        return parts[0] * 60 + parts[1] + parts[2] / 60
+    if len(parts) == 2:
+        return parts[0] + parts[1] / 60
+    return 0.0
+
+
+def _slim_cut(files: list, runtime: Optional[float]) -> Tuple[bool, Set[str], float]:
+    """Pure : (fichier en version longue ?, sa version connue, sa durée en minutes).
+
+    Version longue si : format « Special Edition », édition Radarr qui nomme
+    une version (director's cut, extended...), ou durée réelle (MediaInfo)
+    au-delà de la durée TMDb de 5 min et 5 % -- pour un fichier dont le nom
+    ne dit rien.
+    """
+    cut: Set[str] = set()
+    long_cut, minutes = False, 0.0
+    for f in files:
+        cut |= _cut_key(f.get("edition"))
+        if "Special Edition" in _cf_names(f):
+            long_cut = True
+        minutes = max(minutes, _runtime_minutes((f.get("mediaInfo") or {}).get("runTime")))
+    if runtime and minutes >= runtime + max(SLIM_LONG_CUT_MINUTES, SLIM_LONG_CUT_SHARE * runtime):
+        long_cut = True
+    return long_cut or bool(cut), cut, minutes
+
+
+# Étapes du tri d'une release (_slim_verdict), de la première écartée à la
+# retenue : plus l'étape est haute, plus la release est passée près.
+SLIM_STAGES = {1: "refusée par Radarr/Sonarr", 2: "pas un pack de la saison",
+               3: "résolution plus basse", 4: "contenu perdu", 5: "autre version",
+               6: "pas assez légère", 7: "score trop bas",
+               8: "une meilleure release existe", 9: "retenue"}
+SLIM_KEPT = 9
+
+
+def _slim_context(releases: list, files: list, season: Optional[int],
+                  content: Optional[Set[str]], runtime: Optional[float]) -> Optional[Dict]:
+    """Pure : ce que les fichiers actuels imposent à une release (None sans fichier)."""
+    if not files:
+        return None
+    content = SLIM_CONTENT_CFS if content is None else content
+    long_cut, cut, minutes = _slim_cut(files, runtime)
+    ctx = {"season": season, "size_now": sum(f.get("size") or 0 for f in files),
+           "res_now": min(_resolution(f) for f in files),
+           "keep": set.intersection(*[_cf_names(f) & content for f in files]),
+           "long_cut": long_cut, "cut": cut, "minutes": minutes,
+           "score_now": max(f.get("customFormatScore") or 0 for f in files)}
+    acceptable = [r for r in releases if _slim_verdict(r, ctx, float("inf"), stop=3)[0] >= 3]
+    ctx["best_score"] = max((r.get("customFormatScore") or 0 for r in acceptable), default=None)
+    return ctx
+
+
+def _slim_verdict(r: Dict, ctx: Dict, ratio: float, stop: int = SLIM_KEPT) -> Tuple[int, str]:
+    """Pure : (étape atteinte, raison) pour une release ; SLIM_KEPT = retenue.
+
+    Ordre des exigences : seules raisons de refus admises côté *arr « déjà
+    aussi bien » ; pack de la bonne saison ; même résolution ou mieux ; tout
+    le contenu valorisé par le profil (voir slim_content) ; jamais une
+    version plus courte ni une autre version (voir _slim_cut) ; taille <=
+    ``ratio`` ; score >= score actuel - SLIM_SCORE_SLACK ; et aucune autre
+    release acceptable ne la dépasse de 500 (sinon l'*arr la remplacerait
+    aussitôt). ``stop`` : s'arrêter avant cette étape (calcul du contexte).
+    """
+    if not (r.get("approved") or _slim_rejection_ok(r.get("rejections"))):
+        bad = [str(x) for x in r.get("rejections") or [] if not _slim_rejection_ok([x])]
+        return 1, (bad or ["refusée"])[0]
+    season = ctx["season"]
+    if season is not None and not (r.get("fullSeason")
+                                   and (r.get("mappedSeasonNumber") or r.get("seasonNumber")) == season):
+        return 2, ("épisode(s) seul(s)" if not r.get("fullSeason")
+                   else f"pack d'une autre saison (S{r.get('seasonNumber') or 0:02d})")
+    if stop <= 3:
+        return 3, ""
+    if _resolution(r) < ctx["res_now"]:
+        return 3, f"{_resolution(r) or '?'}p au lieu de {ctx['res_now']}p"
+    missing = ctx["keep"] - _cf_names(r)
+    if missing:
+        return 4, "sans " + ", ".join(SLIM_CONTENT_LABELS.get(c, c) for c in sorted(missing))
+    rel_cut = _cut_key(r.get("edition"))
+    if ctx["long_cut"] and not ("Special Edition" in _cf_names(r) or rel_cut):
+        return 5, "version normale, l'actuelle est longue"   # version longue -> normale : jamais
+    if not ctx["cut"] <= rel_cut:                            # director's cut -> extended : jamais
+        return 5, ("version " + (", ".join(sorted(rel_cut)) or "normale")
+                   + " au lieu de " + ", ".join(sorted(ctx["cut"])))
+    size, size_now = r.get("size") or 0, ctx["size_now"]
+    if not (size and size <= ratio * size_now):
+        return 6, (f"{size / size_now:.0%} de l'actuel, il faut <= {ratio:.0%}"
+                   if size and size_now else "taille inconnue")
+    score = r.get("customFormatScore") or 0
+    if score < ctx["score_now"] - SLIM_SCORE_SLACK:
+        return 7, f"score {score}, l'actuel fait {ctx['score_now']} (écart max {SLIM_SCORE_SLACK})"
+    if score + 500 <= (ctx["best_score"] or 0):
+        return 8, (f"score {score}, une autre fait {ctx['best_score']} : "
+                   "Radarr/Sonarr la reprendraient aussitôt")
+    return SLIM_KEPT, ""
+
+
+def _slim_matches(releases: list, files: list, season: Optional[int],
+                  ratio: float, content: Optional[Set[str]] = None,
+                  runtime: Optional[float] = None) -> list:
+    """Releases au même contenu, classées comme l'*arr les garderait.
+
+    ``files`` : fichiers actuels (un film, ou tous les épisodes de la saison).
+    Exigences : voir _slim_verdict. ``runtime`` : durée TMDb du film, en minutes.
+    """
+    ctx = _slim_context(releases, files, season, content, runtime)
+    if not ctx:
+        return []
+    picks = [r for r in releases if _slim_verdict(r, ctx, ratio)[0] == SLIM_KEPT]
+    return sorted(picks, key=lambda r: (-(r.get("customFormatScore") or 0), r["size"]))
+
+
+def slim_explain(releases: list, files: list, season: Optional[int] = None,
+                 content: Optional[Set[str]] = None, runtime: Optional[float] = None,
+                 limit: int = 10) -> Dict:
+    """Pure : le détail d'une vérification, pour l'interface.
+
+    ``closest`` : les releases passées le plus près d'être prises (étape la
+    plus haute, puis la plus légère), chacune avec sa raison ; ``stages`` :
+    combien se sont arrêtées à chaque étape.
+    """
+    ctx = _slim_context(releases, files, season, content, runtime)
+    out: Dict = {"seen": len(releases), "stages": {}, "closest": [],
+                 "size": ctx["size_now"] if ctx else 0, "score": ctx["score_now"] if ctx else 0,
+                 "keep": sorted(SLIM_CONTENT_LABELS.get(c, c) for c in ctx["keep"]) if ctx else [],
+                 "cut": sorted(ctx["cut"]) if ctx else [],
+                 "long_cut": bool(ctx and ctx["long_cut"])}
+    if not ctx:
+        return out
+    rows = []
+    for r in releases:
+        stage, why = _slim_verdict(r, ctx, SLIM_RATIO)
+        out["stages"][SLIM_STAGES[stage]] = out["stages"].get(SLIM_STAGES[stage], 0) + 1
+        rows.append((stage, r, why))
+    rows.sort(key=lambda x: (-x[0], x[1].get("size") or 0))
+    for stage, r, why in rows[:limit]:
+        out["closest"].append({
+            "title": r.get("title"), "indexer": r.get("indexer"), "size": r.get("size") or 0,
+            "score": r.get("customFormatScore") or 0, "resolution": _resolution(r),
+            "formats": sorted(_cf_names(r)), "stage": stage, "step": SLIM_STAGES[stage],
+            "why": why})
+    return out
+
+
+def slim_pick(releases: list, files: list, season: Optional[int] = None,
+              content: Optional[Set[str]] = None,
+              runtime: Optional[float] = None) -> Optional[Dict]:
+    """Choisir la release qui allège sans rien perdre, ou None (voir _slim_matches)."""
+    picks = _slim_matches(releases, files, season, SLIM_RATIO, content, runtime)
+    return picks[0] if picks else None
+
+
+def slim_why_not(releases: list, files: list, season: Optional[int] = None,
+                 content: Optional[Set[str]] = None,
+                 runtime: Optional[float] = None) -> str:
+    """Pure : pourquoi rien n'a été pris, en une phrase (pour la notification)."""
+    size_now = sum(f.get("size") or 0 for f in files)
+    same = _slim_matches(releases, files, season, float("inf"), content, runtime)
+    if not same:
+        content = SLIM_CONTENT_CFS if content is None else content
+        kept = set.intersection(*[_cf_names(f) & content for f in files]) if files else set()
+        what = [SLIM_CONTENT_LABELS[c] for c in sorted(kept, key=list(SLIM_CONTENT_LABELS).index)]
+        long_cut, cut, minutes = _slim_cut(files, runtime)
+        if cut:
+            what = [w for w in what if w != "version longue"]
+            what.append("la même version (" + ", ".join(sorted(cut)) + ")")
+        elif long_cut and "version longue" not in what:
+            what.append(f"la version longue ({minutes:.0f} min)")
+        return (f"aucune release ne garde {', '.join(what)} avec un score assez proche"
+                if what else "aucune release acceptable avec un score assez proche")
+    light = min(same, key=lambda r: r["size"])
+    pct = light["size"] / size_now if size_now else 0
+    return (f"la plus légère au même contenu fait {fmt_size(light['size'])} "
+            f"({pct:.0%} de l'actuel), il faut <= {SLIM_RATIO:.0%}")

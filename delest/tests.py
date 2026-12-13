@@ -1,0 +1,591 @@
+"""Dependency-free self test: ``python -m delest --selftest``."""
+
+import json
+import threading
+import time
+from pathlib import Path
+
+from . import common, state, importer
+from .state import (
+    load_slim_history, load_slim_state, save_slim_state, _slim_alerts,
+    SLIM_CONTENT_CFS, slim_excluded, _slim_excluded_file, SLIM_INTERVAL_ENV,
+    _slim_paused_since, SLIM_RATIO,
+)
+from .rules import (
+    _cut_key, _runtime_minutes, slim_content, slim_explain, slim_floors,
+    _slim_matches, slim_movie_candidates, slim_movie_status, slim_pick,
+    slim_rate, _slim_rejection_ok, slim_season_candidates, slim_season_status,
+    slim_why_not,
+)
+from .engine import (
+    slim_indexer_trouble, _slim_settings_file, slim_settings_load,
+    slim_sonarr_v5, slim_start, slim_tick,
+)
+from .importer import (
+    migrate_legacy, slim_import, slim_pending_hashes, slim_queue_imports,
+    _slim_queue_tried, slim_queue_waiting,
+)
+from .hooks import (
+    _guard_feed, guard_feed_snapshot, HOOK_MAX_BYTES, hook_server,
+)
+from .web import slim_overview, slim_ui_server
+
+
+def selftest() -> None:
+    """Sanity-check the rules, the state, the page and the imports (no network)."""
+    import tempfile
+
+    # allègement : choix de la release, sans réseau
+    G = 1024 ** 3
+    def rel(title, size, score, cfs, res=2160, rej=None, approved=False, full=False, season=None):
+        return {"title": title, "guid": title, "indexerId": 1, "size": size * G,
+                "customFormatScore": score, "customFormats": [{"name": c} for c in cfs],
+                "quality": {"quality": {"resolution": res}}, "rejections": rej or [],
+                "approved": approved, "fullSeason": full, "seasonNumber": season}
+    film = [{"size": 20 * G, "customFormatScore": 4300,
+             "customFormats": [{"name": n} for n in ("Language: Original + French", "HDR", "2160p", "WEB Tier 01")],
+             "quality": {"quality": {"resolution": 2160}}}]
+    same = "Existing file on disk is of equal or higher preference"
+    full = ["Language: Original + French", "HDR", "2160p"]
+    assert slim_pick([rel("leger", 8, 4150, full, rej=[same])], film)["title"] == "leger"
+    assert slim_pick([rel("trop gros", 14, 4300, full, rej=[same])], film) is None       # > 60 %
+    assert slim_pick([rel("sans HDR", 6, 3800, full[:1] + ["2160p"], rej=[same])], film) is None
+    assert slim_pick([rel("VO", 6, 450, ["HDR", "2160p"], rej=[same])], film) is None     # VF perdue
+    assert slim_pick([rel("1080p", 4, 3300, full[:1], res=1080, rej=[same])], film) is None
+    assert slim_pick([rel("trop petit", 2, 4150, full, rej=["Size too small"])], film) is None
+    assert slim_pick([rel("groupe faible", 8, 3800, full, rej=[same])], film) is None   # -500 : retour
+    # profil VO : la VF (50) n'est pas du contenu à garder, une VO seule plus
+    # légère remplace une MULTi ; profil MULTi (2500) : jamais
+    vo = slim_content({"formatItems": [{"name": "Language: Original + French", "score": 50},
+                                       {"name": "2160p", "score": 1000}, {"name": "HDR", "score": 500},
+                                       {"name": "Special Edition", "score": 500}]})
+    multi = slim_content({"formatItems": [{"name": "Language: Original + French", "score": 2500},
+                                          {"name": "2160p", "score": 1000}, {"name": "HDR", "score": 500},
+                                          {"name": "Special Edition", "score": 500}]})
+    assert vo == {"2160p", "HDR", "Special Edition"} and multi == SLIM_CONTENT_CFS
+    assert slim_content(None) == SLIM_CONTENT_CFS                    # illisible : prudence
+    vo_only = rel("VO légère", 8, 4250, ["HDR", "2160p"], rej=[same])
+    assert slim_pick([vo_only], film, content=vo)["title"] == "VO légère"
+    assert slim_pick([vo_only], film, content=multi) is None
+    assert slim_pick([vo_only], film) is None                        # défaut : prudence
+    vo_file = [dict(film[0], customFormats=[{"name": n} for n in ("HDR", "2160p")])]
+    assert slim_pick([rel("MULTi légère", 8, 4300, full, rej=[same])], vo_file,
+                     content=vo)["title"] == "MULTi légère"          # MULTi contient la VO
+    assert slim_pick([rel("VO sans HDR", 6, 4000, ["2160p"], rej=[same])], vo_file,
+                     content=vo) is None                             # HDR toujours exigé
+    assert "VF, 2160p, HDR" in slim_why_not([], film), slim_why_not([], film)
+    assert "VF" not in slim_why_not([], film, content=vo)
+    # versions : jamais plus courte, jamais une autre version
+    se = full + ["Special Edition"]
+    def cut_file(edition="", cfs=full, runtime=""):
+        return [dict(film[0], edition=edition, customFormats=[{"name": n} for n in cfs],
+                     mediaInfo={"runTime": runtime})]
+    def cut_rel(title, edition, cfs, size=8):
+        return dict(rel(title, size, 4300, cfs, rej=[same]),   # même score : seule la version tranche
+                    edition=edition)
+    dc = cut_file("Director's Cut", se)
+    assert _cut_key("Director's Cut") == {"directors"} == _cut_key("Directors.Cut")
+    assert _cut_key("Remastered") == set() == _cut_key("Theatrical") == _cut_key("IMAX")
+    assert slim_pick([cut_rel("normale", "", full)], dc, runtime=150) is None
+    assert slim_pick([cut_rel("cinéma", "Theatrical", full)], dc, runtime=150) is None
+    assert slim_pick([cut_rel("extended", "Extended", se)], dc, runtime=150) is None
+    assert slim_pick([cut_rel("DC", "Directors Cut", se)], dc, runtime=150)["title"] == "DC"
+    assert slim_pick([cut_rel("ext DC", "Extended Directors Cut", se)], dc,
+                     runtime=150)["title"] == "ext DC"
+    ext = cut_file("Extended", se)
+    assert slim_pick([cut_rel("normale", "", full)], ext, runtime=150) is None
+    assert slim_pick([cut_rel("DC", "Directors Cut", se)], ext, runtime=150) is None
+    # même sans « Special Edition » (profil qui ne la note pas) : version gardée
+    assert slim_pick([cut_rel("normale", "", full)], dc, content=vo, runtime=150) is None
+    # fichier dont le nom ne dit rien mais qui dure 3 h pour 2 h 30 au cinéma
+    long_file = cut_file(runtime="3:01:10")
+    assert _runtime_minutes("3:01:10") > 181 and _runtime_minutes("43:30") == 43.5
+    assert slim_pick([cut_rel("normale", "", full)], long_file, runtime=150) is None
+    assert slim_pick([cut_rel("longue", "Extended", se)], long_file,
+                     runtime=150)["title"] == "longue"
+    # durée normale (générique en plus ou en moins) : pas de fausse alerte
+    assert slim_pick([cut_rel("normale", "", full)], cut_file(runtime="2:33:00"),
+                     runtime=150)["title"] == "normale"
+    assert slim_pick([cut_rel("normale", "", full)], cut_file(runtime="2:33:00"))["title"] == "normale"
+    assert "même version (directors)" in slim_why_not([cut_rel("normale", "", full)], dc, runtime=150)
+    assert "version longue (181 min)" in slim_why_not([], long_file, runtime=150)
+    # raison donnée quand rien n'est pris
+    assert "aucune release" in slim_why_not([rel("VO", 6, 450, ["HDR", "2160p"], rej=[same])], film)
+    why = slim_why_not([rel("trop gros", 16, 4300, full, rej=[same]),
+                        rel("encore plus gros", 18, 4300, full, rej=[same])], film)
+    assert "16.0 Go" in why and "80%" in why, why
+    # une autre release acceptable la dépasserait de 500 : l'*arr la reprendrait
+    assert slim_pick([rel("leger", 8, 4150, full, rej=[same]),
+                      rel("SE", 18, 4800, full + ["Special Edition"], approved=True)], film) is None
+    assert slim_pick([rel("a", 8, 4150, full, rej=[same]), rel("b", 6, 4150, full, rej=[same])],
+                     film)["title"] == "b"                                              # plus léger
+    eps = [dict(film[0], size=4 * G, customFormatScore=4300) for _ in range(6)]
+    assert slim_pick([rel("pack", 9, 4550, full + ["Season Pack"], rej=[same], full=True, season=3)],
+                     eps, season=3)["title"] == "pack"
+    assert slim_pick([rel("pack S2", 9, 4550, full, rej=[same], full=True, season=2)], eps, season=3) is None
+    assert slim_pick([rel("episode", 1, 4300, full, rej=[same], season=3)], eps, season=3) is None
+    assert slim_rate(6e9, 120) == 50.0
+    assert slim_floors([{"quality": {"resolution": 2160}, "minSize": 34.5},
+                        {"quality": {"resolution": 2160}, "minSize": 40},
+                        {"quality": {"resolution": 1080}, "minSize": 12.5}]) == {2160: 34.5, 1080: 12.5}
+    # BR-DISK et Raw-HD (1080p, minimum 0 dans Radarr) ne font pas un plancher de 0
+    radarr_qdefs = [{"quality": {"name": "Bluray-1080p", "resolution": 1080}, "minSize": 12.5},
+                    {"quality": {"name": "BR-DISK", "resolution": 1080}, "minSize": 0},
+                    {"quality": {"name": "Raw-HD", "resolution": 1080}, "minSize": 0},
+                    {"quality": {"name": "Bluray-2160p", "resolution": 2160}, "minSize": 34.5},
+                    {"quality": {"name": "Unknown", "resolution": 0}, "minSize": None}]
+    assert slim_floors(radarr_qdefs) == {1080: 12.5, 2160: 34.5}
+    assert slim_floors([{"quality": {"resolution": 1080}, "minSize": 0}]) == {}
+    film_1917 = {"id": 9, "title": "1917", "monitored": True, "hasFile": True, "runtime": 119,
+                 "movieFile": {"size": 7336449505, "quality": {"quality": {"resolution": 1080}}}}
+    empty_st = {"checked": {}, "pending": {}, "next": "movie"}
+    assert slim_movie_status(film_1917, empty_st, slim_floors(radarr_qdefs), 0)[0] == "candidate"
+    assert slim_movie_status(film_1917, empty_st, {}, 0)[1].startswith("plancher inconnu")
+    assert slim_movie_status(dict(film_1917, runtime=0), empty_st,
+                             slim_floors(radarr_qdefs), 0)[1] == "durée inconnue (Radarr)"
+    st = {"checked": {"movie:2": 1000}, "pending": {}, "next": "movie"}
+    movies = [{"id": 1, "title": "Lourd", "monitored": True, "hasFile": True, "runtime": 120,
+               "movieFile": {"size": 20e9, "quality": {"quality": {"resolution": 2160}}}},
+              {"id": 2, "title": "Vu", "monitored": True, "hasFile": True, "runtime": 120,
+               "movieFile": {"size": 30e9, "quality": {"quality": {"resolution": 2160}}}},
+              {"id": 3, "title": "Leger", "monitored": True, "hasFile": True, "runtime": 120,
+               "movieFile": {"size": 5e9, "quality": {"quality": {"resolution": 2160}}}}]
+    c = slim_movie_candidates(movies, st, {2160: 34.5, 1080: 12.5}, now=2000)
+    assert [k for k, _ in c] == ["movie:1"]       # 2 vérifié récemment, 3 déjà léger
+    series = [{"id": 7, "title": "S", "monitored": True, "runtime": 50, "seasons": [
+        {"seasonNumber": 1, "monitored": True, "statistics": {"episodeFileCount": 6,
+         "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "previousAiring": "2020-01-01T00:00:00Z"}},
+        {"seasonNumber": 2, "monitored": True, "statistics": {"episodeFileCount": 3,
+         "totalEpisodeCount": 6, "sizeOnDisk": 30e9, "previousAiring": "2020-01-01T00:00:00Z"}},
+        {"seasonNumber": 3, "monitored": True, "statistics": {"episodeFileCount": 6,
+         "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "nextAiring": "2030-01-01T00:00:00Z"}}]}]
+    c = slim_season_candidates(series, st, {2160: 25, 1080: 15}, now=2e9)
+    assert [k for k, _, _ in c] == ["season:7:1"]  # incomplète et en cours exclues
+    anime = [dict(series[0], seriesType="anime")]
+    assert slim_season_candidates(anime, st, {2160: 25, 1080: 15}, now=2e9) == []
+    c = slim_season_candidates(anime, st, {2160: 25, 1080: 15}, now=2e9, anime_ok=True)
+    assert [k for k, _, _ in c] == ["season:7:1"]  # Sonarr v5 : une seule requête
+    assert slim_movie_status(movies[2], st, {2160: 34.5}, 2000)[1].startswith("déjà léger")
+    assert slim_movie_status(movies[1], st, {2160: 34.5}, 2000)[0] == "checked"
+    assert slim_season_status(series[0], series[0]["seasons"][1], st, {1080: 15}, 2e9)[1] \
+        == "saison incomplète (3/6)"
+    assert slim_season_status(anime[0], anime[0]["seasons"][0], st, {1080: 15}, 2e9)[1] \
+        .startswith("anime")
+    # détail pour l'interface : chaque release dit où elle s'est arrêtée
+    seen = [rel("leger", 8, 4150, full, rej=[same]), rel("trop gros", 14, 4300, full, rej=[same]),
+            rel("1080p", 4, 3300, full[:1], res=1080, rej=[same]),
+            rel("VO", 6, 450, ["HDR", "2160p"], rej=[same]), rel("petit", 2, 4150, full, rej=["Size too small"]),
+            rel("faible", 8, 3800, full, rej=[same])]
+    e = slim_explain(seen, film)
+    steps = {r["title"]: (r["step"], r["why"]) for r in e["closest"]}
+    assert steps["leger"] == ("retenue", "") and e["closest"][0]["title"] == "leger"
+    assert steps["faible"][0] == "score trop bas" and "4300" in steps["faible"][1]
+    assert steps["trop gros"][0] == "pas assez légère" and "70%" in steps["trop gros"][1].replace(" ", "")
+    assert steps["VO"] == ("contenu perdu", "sans VF")
+    assert steps["1080p"][0] == "résolution plus basse"
+    assert steps["petit"] == ("refusée par Radarr/Sonarr", "Size too small")
+    assert e["seen"] == 6 and e["stages"]["retenue"] == 1 and e["keep"] == ["2160p", "HDR", "VF"]
+    for case in (seen, seen[1:], []):          # même verdict que le choix réel
+        assert slim_explain(case, film)["stages"].get("retenue", 0) == \
+            len(_slim_matches(case, film, None, SLIM_RATIO))
+    assert slim_explain(seen, [])["closest"] == []
+    assert slim_explain([rel("episode", 1, 4300, full, rej=[same], season=3)], eps,
+                        season=3)["closest"][0]["step"] == "pas un pack de la saison"
+    assert _slim_rejection_ok([same, "Existing file meets cutoff"])
+    assert not _slim_rejection_ok(["Release in queue already meets cutoff"])
+    assert not _slim_rejection_ok([same, "Not French"])
+    # cycle complet avec un faux Radarr : recherche, grab, import forcé
+    saved_slim = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, state._slim_last, state.SLIM_INTERVAL)
+    calls = []
+    def fake_arr(target, method, path, **kw):
+        calls.append((method, path, kw.get("params"), kw.get("json")))
+        if path == "/api/v3/qualitydefinition":
+            return [{"quality": {"resolution": 2160}, "minSize": 34.5}]
+        if path == "/api/v3/movie":
+            return movies[:1]
+        if path == "/api/v3/moviefile":
+            return film
+        if path == "/api/v3/release" and method == "get":
+            return [dict(rel("leger", 8, 4150, full, rej=[same]), infoHash="abc123")]
+        if path == "/api/v3/manualimport":
+            return [{"path": "/downloads/leger/f.mkv", "movie": {"id": 1}, "size": 8 * G}]
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim.json"
+            common.RADARR = ("Radarr", "http://r", "k")
+            common.SONARR = ("Sonarr", "", "")
+            common.arr_api, state._slim_last = fake_arr, 0.0
+            slim_tick(now=2e9)
+            assert ("post", "/api/v3/release", None, {"guid": "leger", "indexerId": 1}) in calls
+            st = load_slim_state()
+            assert "ABC123" in st["pending"] and st["checked"] == {"movie:1": 2e9}
+            t = load_slim_history()["titles"]["movie:1"]
+            assert t["result"] == "grabbed" and t["release"] == "leger" and t["label"] == "Lourd (None)"
+            assert t["explain"]["closest"][0]["step"] == "retenue" and t["before"] == 20 * G
+            slim_tick(now=2e9 + 60)                  # intervalle pas écoulé : rien
+            assert sum(1 for c in calls if c[1] == "/api/v3/release") == 2
+            assert slim_import("zzz", "/downloads/leger") is False   # pas un allègement
+            assert slim_import("abc123", "/downloads/leger") is True
+            cmd = [c for c in calls if c[1] == "/api/v3/command"][-1][3]
+            assert cmd["name"] == "ManualImport" and cmd["files"][0]["movieId"] == 1
+            assert load_slim_state()["pending"] == {}
+            h = load_slim_history()
+            assert h["titles"]["movie:1"]["result"] == "imported"
+            assert h["titles"]["movie:1"]["explain"]          # le détail du grab est gardé
+            assert [e["result"] for e in h["events"][:2]] == ["imported", "grabbed"]
+            # interface : vue d'ensemble et serveur HTTP (lecture seule)
+            o = slim_overview(now=2e9 + 120, refresh=True)
+            row = next(r for r in o["rows"] if r["key"] == "movie:1")
+            assert row["status"] == "checked" and o["titles"]["movie:1"]["result"] == "imported"
+            assert o["settings"]["ratio"] == SLIM_RATIO and o["status"]["errors"] == {}
+            import urllib.request
+            server = slim_ui_server(0)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            with urllib.request.urlopen(base + "/") as r:
+                page = r.read().decode()
+                assert "<title>Délest</title>" in page and "frame-ancestors" in r.headers["Content-Security-Policy"]
+            with urllib.request.urlopen(base + "/api/slim?refresh=1") as r:
+                assert json.loads(r.read())["titles"]["movie:1"]["result"] == "imported"
+            import gzip as _gz
+            req = urllib.request.Request(base + "/", headers={"Accept-Encoding": "gzip"})
+            with urllib.request.urlopen(req) as r:
+                assert r.headers["Content-Encoding"] == "gzip" and b"<title>" in _gz.decompress(r.read())
+            # rythme réglable depuis Délest : validé, persistant, protégé (CSRF)
+            def post(body, ctype="application/json", origin=None, site=None):
+                hdrs = {"Content-Type": ctype}
+                hdrs.update({"Origin": origin} if origin else {})
+                hdrs.update({"Sec-Fetch-Site": site} if site else {})
+                req = urllib.request.Request(base + "/api/settings", data=body.encode(),
+                                             headers=hdrs, method="POST")
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+            host = base.split("//")[1]
+            assert post('{"interval_min": 15}', origin=f"http://{host}", site="same-origin") \
+                == (200, {"interval_min": 15.0})
+            assert state.SLIM_INTERVAL == 900 and slim_overview(refresh=True)["settings"]["interval_overridden"]
+            assert post('{"interval_min": 10}', origin="http://evil.example")[0] == 403
+            assert post('{"interval_min": 10}', site="cross-site")[0] == 403
+            assert post('{"interval_min": 10}', ctype="text/plain")[0] == 415
+            for bad in ('{"interval_min": 2}', '{"interval_min": 721}', '{"interval_min": "15"}',
+                        '{"interval_min": true}', '{"interval_min": NaN}', '{}', '[15]', 'x'):
+                assert post(bad)[0] == 400, bad
+            assert state.SLIM_INTERVAL == 900                        # rien changé par les refus
+            state.SLIM_INTERVAL = SLIM_INTERVAL_ENV
+            slim_settings_load()                               # redémarrage : la valeur reste
+            assert state.SLIM_INTERVAL == 900
+            assert post('{"interval_min": null}')[0] == 200     # rétablir : valeur du .env
+            assert state.SLIM_INTERVAL == SLIM_INTERVAL_ENV and not _slim_settings_file().exists()
+            slim_settings_load()
+            assert state.SLIM_INTERVAL == SLIM_INTERVAL_ENV
+            assert not slim_overview(refresh=True)["settings"]["interval_overridden"]
+            assert load_slim_history()["events"][0]["result"] == "settings"
+            _slim_settings_file().write_text("{oops")          # fichier abîmé : le .env
+            slim_settings_load()
+            assert state.SLIM_INTERVAL == SLIM_INTERVAL_ENV
+            _slim_settings_file().unlink()
+            # exclure / rétablir un film ou une série depuis Délest
+            def excl(body, origin=None, site=None):
+                hdrs = {"Content-Type": "application/json"}
+                hdrs.update({"Origin": origin} if origin else {})
+                hdrs.update({"Sec-Fetch-Site": site} if site else {})
+                req = urllib.request.Request(base + "/api/exclude", data=body.encode(),
+                                             headers=hdrs, method="POST")
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+            ok = excl('{"key": "movie:1", "excluded": true, "label": "Lourd"}',
+                      origin=f"http://{host}", site="same-origin")
+            assert ok == (200, {"key": "movie:1", "excluded": True, "changed": True})
+            assert excl('{"key": "movie:1", "excluded": true}')[1]["changed"] is False
+            row = next(r for r in slim_overview(refresh=True)["rows"] if r["key"] == "movie:1")
+            assert row["hand_excluded"] and row["status"] == "excluded"
+            assert row["reason"] == "exclu à la main" and row["exclude_key"] == "movie:1"
+            assert slim_excluded()["movie:1"]["label"] == "Lourd"
+            st = load_slim_state()
+            assert "movie:1" in st["excluded"]
+            save_slim_state(st)                       # l'état ne réécrit jamais les exclus
+            assert "excluded" not in json.loads(state.SLIM_STATE_FILE.read_text())
+            assert excl('{"key": "series:7", "excluded": true}', origin="http://evil.example")[0] == 403
+            assert excl('{"key": "series:7", "excluded": true}', site="cross-site")[0] == 403
+            for bad in ('{"key": "season:7:1", "excluded": true}', '{"key": "movie:x", "excluded": true}',
+                        '{"key": "../movie:1", "excluded": true}', '{"key": 7, "excluded": true}',
+                        '{"key": "movie:2"}', '{"key": "movie:2", "excluded": "yes"}', '[1]'):
+                assert excl(bad)[0] == 400, bad
+            assert set(slim_excluded()) == {"movie:1"}          # rien changé par les refus
+            assert excl('{"key": "movie:1", "excluded": false}')[1]["changed"] is True
+            row = next(r for r in slim_overview(refresh=True)["rows"] if r["key"] == "movie:1")
+            assert not row["hand_excluded"] and row["reason"] != "exclu à la main"
+            assert load_slim_history()["events"][0]["text"] == "rétabli à la main (film)"
+            # une série exclue : toutes ses saisons, quelle que soit leur raison
+            show = {"id": 7, "title": "Série", "monitored": True, "runtime": 45, "seasons": []}
+            season = {"seasonNumber": 1, "monitored": True,
+                      "statistics": {"episodeFileCount": 8, "totalEpisodeCount": 8, "sizeOnDisk": 80e9}}
+            excl_st = {"checked": {}, "pending": {}, "next": "season", "excluded": {"series:7": {}}}
+            assert slim_season_status(show, season, excl_st, {1080: 12.5}, 2e9)[:2] == \
+                ("excluded", "exclu à la main (série entière)")
+            _slim_excluded_file().write_text("{oops")       # fichier abîmé : personne d'exclu
+            assert slim_excluded() == {}
+            _slim_excluded_file().unlink()
+            try:
+                urllib.request.urlopen(base + "/../config/slim_state.json")
+                raise AssertionError("404 attendu")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
+            server.shutdown()
+            server.server_close()
+            # rien de plus léger : la raison et le détail sont gardés
+            state.SLIM_STATE_FILE = Path(tmp) / "slim_n.json"
+            def big_arr(target, method, path, **kw):
+                if path == "/api/v3/release" and method == "get":
+                    return [rel("trop gros", 14, 4300, full, rej=[same])]
+                return fake_arr(target, method, path, **kw)
+            common.arr_api, state._slim_last = big_arr, 0.0
+            slim_tick(now=2e9 + 600)
+            t = load_slim_history()["titles"]["movie:1"]
+            assert t["result"] == "nothing" and "il faut <= 60%" in t["reason"], t
+            assert t["explain"]["stages"] == {"pas assez légère": 1} and t["after"] is None
+            # une recherche lente ne bloque plus la boucle principale
+            def slow_arr(target, method, path, **kw):
+                time.sleep(1.5)
+                return fake_arr(target, method, path, **kw)
+            common.arr_api, state._slim_last = slow_arr, 0.0
+            t0 = time.time()
+            slim_start()
+            assert time.time() - t0 < 0.5 and state._slim_thread.is_alive()
+            slim_start()                             # déjà en cours : pas de 2e fil
+            state._slim_thread.join(30)
+            assert not state._slim_thread.is_alive()
+            for status, v5 in (({"version": "5.0.0.3119"}, True),
+                               ({"version": "4.0.20.3014"}, False), (None, False)):
+                common.arr_api = lambda *a, _r=status, **k: _r
+                assert slim_sonarr_v5(common.SONARR) is v5, status
+            # indexeur en panne : pas de recherche, rien marqué, une seule alerte
+            sent = []
+            saved_ntfy = (common.NTFY_TOPIC, common.NTFY_EVENTS, common._ntfy_post)
+            common.NTFY_TOPIC, common.NTFY_EVENTS, common._ntfy_post = "t", {"slim"}, sent.append
+            state.SLIM_STATE_FILE = Path(tmp) / "slim2.json"
+            down = [{"source": "IndexerStatusCheck", "type": "warning",
+                     "message": "Indexers unavailable due to failures: C411 (Prowlarr)"}]
+            assert slim_indexer_trouble(down).startswith("Indexers unavailable")
+            assert slim_indexer_trouble([{"source": "UpdateCheck", "message": "x"}]) == ""
+            assert slim_indexer_trouble([{"source": "IndexerLongTermStatusCheck",
+                                          "message": "mort depuis 6 h"}]) == ""
+            def sick_arr(target, method, path, **kw):
+                calls.append((method, path, kw.get("params"), kw.get("json")))
+                return down if path == "/api/v3/health" else fake_arr(target, method, path, **kw)
+            common.arr_api, n = sick_arr, len(calls)
+            for i in range(3):
+                state._slim_last = 0.0
+                slim_tick(now=3e9 + i * 3600)
+            assert not any(c[1] == "/api/v3/release" for c in calls[n:])
+            assert load_slim_state()["checked"] == {} and len(sent) == 1, sent
+            assert sent[0]["title"] == "Allègement en pause"
+            healthy, common.arr_api, state._slim_last = common.arr_api, fake_arr, 0.0
+            save_slim_state({**load_slim_state(), "checked": {"movie:1": 3e9}})
+            slim_tick(now=3e9 + 4 * 3600)            # indexeurs revenus, rien à vérifier
+            assert _slim_alerts == {}, _slim_alerts
+            save_slim_state({**load_slim_state(), "checked": {}})
+            common.arr_api, state._slim_last = healthy, 0.0
+            slim_tick(now=3e9 + 5 * 3600)            # nouvelle panne : nouvelle alerte
+            assert len(sent) == 2 and sent[1]["title"] == "Allègement en pause"
+            n = len(calls)
+            state._slim_last = 0.0
+            slim_tick(now=3e9 + 30 * 3600)           # en panne depuis plus de 24 h : on vérifie
+            assert any(c[1] == "/api/v3/release" for c in calls[n:])
+            _slim_paused_since.clear()
+            state.SLIM_STATE_FILE = Path(tmp) / "slim3.json"
+            _slim_alerts.clear()
+            sent.clear()
+            # recherche trop lente : titre mis de côté 24 h, une seule alerte
+            import requests as _rq
+            def timeout_arr(target, method, path, **kw):
+                if path == "/api/v3/release" and method == "get":
+                    raise _rq.exceptions.ReadTimeout("Read timed out. (read timeout=300)")
+                return fake_arr(target, method, path, **kw)
+            common.arr_api = timeout_arr
+            state._slim_last = 0.0
+            slim_tick(now=3e9 + 4 * 3600)
+            st = load_slim_state()
+            assert st["failed"] == {"movie:1": 3e9 + 4 * 3600} and st["checked"] == {}
+            t = load_slim_history()["titles"]["movie:1"]
+            assert t["result"] == "failed" and "timed out" in t["reason"] and "explain" not in t
+            assert len(sent) == 1 and "impossible" in sent[0]["title"]
+            n = len(calls)
+            state._slim_last = 0.0
+            slim_tick(now=3e9 + 5 * 3600)            # mis de côté : pas de 2e recherche
+            assert not any(c[1] == "/api/v3/release" for c in calls[n:]) and len(sent) == 1
+            common.arr_api, state._slim_last = fake_arr, 0.0
+            slim_tick(now=3e9 + 29 * 3600)           # 24 h après : revérifié, ça passe
+            st = load_slim_state()
+            assert "movie:1" in st["checked"] and st["failed"] == {} and _slim_alerts == {}
+            common.NTFY_TOPIC, common.NTFY_EVENTS, common._ntfy_post = saved_ntfy
+        finally:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, state._slim_last, state.SLIM_INTERVAL = saved_slim
+
+    # --- imports : par le hook (flood-sync) et par la file d'attente de l'*arr
+    hook_saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, importer._slim_queue_last)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim_state.json"
+            common.RADARR, common.SONARR = ("Radarr", "http://r", "k"), ("Sonarr", "http://s", "k")
+            entry_m = {"key": "movie:1", "kind": "movie", "label": "Lourd (2020)", "id": 1,
+                       "since": 1, "before": 20 * G, "after": 8 * G, "title": "leger"}
+            entry_s = {"key": "season:7:1", "kind": "season", "label": "S S01", "id": 7,
+                       "season": 1, "since": 1, "before": 50 * G, "after": 20 * G, "title": "pack"}
+            save_slim_state({"checked": {}, "pending": {"AAAA1111": dict(entry_m),
+                                                        "BBBB2222": dict(entry_s)},
+                             "next": "movie", "failed": {}})
+            q = []
+            radarr_queue = {"records": [
+                {"downloadId": "aaaa1111", "trackedDownloadState": "importBlocked"},
+                {"downloadId": "CCCC3333", "trackedDownloadState": "importBlocked"}]}
+            sonarr_queue = {"records": [
+                {"downloadId": "BBBB2222", "trackedDownloadState": "downloading"}]}
+
+            def queue_arr(target, method, path, **kw):
+                q.append((target[0], method, path, kw.get("params"), kw.get("json")))
+                if path == "/api/v3/queue":
+                    return radarr_queue if target[0] == "Radarr" else sonarr_queue
+                if path == "/api/v3/manualimport" and target[0] == "Radarr":
+                    return [{"path": "/d/f.mkv", "movie": {"id": 1}, "size": 8 * G},
+                            {"path": "/d/sample.mkv", "movie": {"id": 1}, "size": 1}]
+                if path == "/api/v3/manualimport":
+                    return [{"path": "/d/S/e1.mkv", "series": {"id": 7}, "episodes": [{"id": 71}]},
+                            {"path": "/d/S/e2.mkv", "series": {"id": 7}, "episodes": [{"id": 72}]},
+                            {"path": "/d/S/x.mkv", "series": {"id": 8}, "episodes": [{"id": 9}]}]
+                return None
+            common.arr_api, importer._slim_queue_last = queue_arr, 0.0
+            assert slim_queue_waiting(radarr_queue, {"AAAA1111", "BBBB2222"}) == {"AAAA1111"}
+            assert slim_queue_waiting({"records": [{"downloadId": "A", "trackedDownloadState":
+                                                    "importPending"}]}, {"A"}) == {"A"}
+            assert slim_queue_waiting(None, {"A"}) == set() == slim_queue_waiting({}, set())
+            assert slim_queue_imports(now=10_000) == 1
+            mi = [c for c in q if c[2] == "/api/v3/manualimport"]
+            assert mi == [("Radarr", "get", "/api/v3/manualimport",
+                           {"downloadId": "AAAA1111", "filterExistingFiles": "false",
+                            "movieId": 1}, None)]                 # par le hash, pas de dossier
+            cmd = [c for c in q if c[2] == "/api/v3/command"][-1][4]
+            assert cmd["name"] == "ManualImport" and cmd["importMode"] == "Move"
+            assert [f["path"] for f in cmd["files"]] == ["/d/f.mkv"]   # le plus gros seul
+            assert cmd["files"][0]["downloadId"] == "AAAA1111"
+            assert set(slim_pending_hashes()) == {"BBBB2222"}   # la saison télécharge encore
+            assert load_slim_history()["titles"]["movie:1"]["result"] == "imported"
+            n = len(q)
+            assert slim_queue_imports(now=10_060) == 0 and len(q) == n   # 2 min entre deux
+            # file illisible : rien de cassé, réessayé ensuite
+            common.arr_api = lambda *a, **k: (_ for _ in ()).throw(OSError("refused"))
+            assert slim_queue_imports(now=10_200) == 0
+            common.arr_api = queue_arr
+            # le hook : un dossier, jamais de downloadId (l'*arr prendrait celui de la seedbox)
+            assert slim_import("bbbb2222", folder="/downloads/S") is True
+            mi = [c for c in q if c[2] == "/api/v3/manualimport"][-1]
+            assert mi[3] == {"folder": "/downloads/S", "filterExistingFiles": "false",
+                             "seriesId": 7, "seasonNumber": 1}
+            cmd = [c for c in q if c[2] == "/api/v3/command"][-1][4]
+            assert [f["episodeIds"] for f in cmd["files"]] == [[71], [72]]
+            assert {f["releaseType"] for f in cmd["files"]} == {"seasonPack"}
+            assert slim_pending_hashes() == []
+            assert slim_import("bbbb2222", folder="/downloads/S") is False   # déjà importé
+            assert slim_import(None) is False and slim_import("dddd4444") is False
+            # import refusé par l'*arr : toujours attendu, l'erreur remonte
+            save_slim_state({**load_slim_state(), "pending": {"AAAA1111": dict(entry_m)}})
+
+            def failing_arr(target, method, path, **kw):
+                if path == "/api/v3/command":
+                    raise OSError("Radarr down")
+                return queue_arr(target, method, path, **kw)
+            common.arr_api = failing_arr
+            try:
+                slim_import("aaaa1111", folder="/downloads/Lourd")
+                raise AssertionError("l'erreur doit remonter")
+            except OSError:
+                pass
+            assert slim_pending_hashes() == ["AAAA1111"]
+            # aucun fichier reconnu : rien de réservé, import normal
+            common.arr_api = lambda target, method, path, **kw: [] if path == "/api/v3/manualimport" else None
+            assert slim_import("aaaa1111", folder="/downloads/Autre") is False
+            assert slim_pending_hashes() == ["AAAA1111"]
+            # serveur du hook
+            common.arr_api = queue_arr
+            import urllib.request
+            hook = hook_server(0)
+            threading.Thread(target=hook.serve_forever, daemon=True).start()
+            hbase = f"http://127.0.0.1:{hook.server_address[1]}"
+
+            def hpost(route, body, ctype="application/json"):
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
+                req = urllib.request.Request(hbase + route, data=data, method="POST",
+                                             headers={"Content-Type": ctype})
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+            guard = {"enabled": True, "state": "ok", "detail": "", "margin_gb": 15,
+                     "disks": [{"free_gb": 120.5}], "waiting": ["Dune"]}
+            assert guard_feed_snapshot() is None                     # pas encore de flood-sync
+            assert hpost("/hook/sync", {"seedbox_guard": guard}) == (200, {"pending": ["AAAA1111"]})
+            snap = guard_feed_snapshot()
+            assert snap["waiting"] == ["Dune"] and snap["stale"] is False
+            assert guard_feed_snapshot(now=time.time() + 16 * 60)["stale"] is True
+            assert hpost("/hook/sync", {}) == (200, {"pending": ["AAAA1111"]})   # sans garde-fou
+            assert guard_feed_snapshot()["waiting"] == ["Dune"]
+            assert hpost("/hook/import", {"hash": "aaaa1111", "path": "/downloads/Lourd"}) == \
+                (200, {"imported": True, "pending": []})
+            assert hpost("/hook/import", {"hash": "eeee5555", "path": "/downloads/X"}) == \
+                (200, {"imported": False, "pending": []})
+            for route, bad in (("/hook/import", {"hash": "a/b", "path": "/x"}),
+                               ("/hook/import", {"hash": "aaaa1111", "path": "relative"}),
+                               ("/hook/import", {"hash": "aaaa1111"}),
+                               ("/hook/sync", {"seedbox_guard": [1]}),
+                               ("/hook/sync", b"[1]"), ("/hook/sync", b"{oops")):
+                assert hpost(route, bad)[0] == 400, (route, bad)
+            assert hpost("/hook/sync", {}, ctype="text/plain")[0] == 415
+            assert hpost("/hook/sync", b"x" * (HOOK_MAX_BYTES + 1))[0] == 400
+            assert hpost("/hook/other", {})[0] == 404
+            try:
+                urllib.request.urlopen(hbase + "/hook/sync")
+                raise AssertionError("404 attendu")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
+            save_slim_state({**load_slim_state(), "pending": {"AAAA1111": dict(entry_m)}})
+            common.arr_api = failing_arr
+            assert hpost("/hook/import", {"hash": "aaaa1111", "path": "/downloads/Lourd"})[0] == 502
+            common.arr_api = queue_arr
+            # la page montre l'état reçu
+            ui = slim_ui_server(0)
+            threading.Thread(target=ui.serve_forever, daemon=True).start()
+            with urllib.request.urlopen(f"http://127.0.0.1:{ui.server_address[1]}/api/slim") as r:
+                assert json.loads(r.read())["seedbox_guard"]["disks"] == [{"free_gb": 120.5}]
+            for srv in (hook, ui):
+                srv.shutdown()
+                srv.server_close()
+            _guard_feed.update(snapshot=None, at=None)
+        finally:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, importer._slim_queue_last = hook_saved
+            _slim_queue_tried.clear()
+
+    # --- reprise de l'état de flood-sync, une seule fois
+    with tempfile.TemporaryDirectory() as tmp:
+        legacy, dest = Path(tmp) / "flood-sync", Path(tmp) / "delest"
+        assert migrate_legacy(None, dest) == [] and migrate_legacy(legacy, dest) == []
+        legacy.mkdir()
+        (legacy / "slim_history.json").write_text('{"titles": {}, "events": []}')
+        assert migrate_legacy(legacy, dest) == []                  # pas d'état : rien
+        (legacy / "slim_state.json").write_text('{"checked": {"movie:1": 5}}')
+        (legacy / "state.json").write_text("[]")                     # pas à Délest
+        assert migrate_legacy(legacy, dest) == ["slim_history.json", "slim_state.json"]
+        assert sorted(p.name for p in dest.iterdir()) == ["slim_history.json", "slim_state.json"]
+        (dest / "slim_state.json").write_text('{"checked": {}}')
+        (legacy / "slim_settings.json").write_text('{"interval_min": 15}')
+        assert migrate_legacy(legacy, dest) == []                  # déjà repris : jamais écrasé
+        assert json.loads((dest / "slim_state.json").read_text()) == {"checked": {}}
+
+    print("selftest OK")
