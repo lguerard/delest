@@ -53,6 +53,8 @@ data class Rel(
 data class Explain(
     val seen: Int, val size: Double, val score: Double, val keep: List<String>, val cut: List<String>,
     val longCut: Boolean, val stages: List<Pair<String, Int>>, val closest: List<Rel>,
+    /** Languages a replacement must keep: "audio" and "subs", ISO 639-1 codes. */
+    val langs: Map<String, List<String>> = emptyMap(),
 )
 
 /** A row (a film or a season in Radarr/Sonarr), possibly merged with its check history. */
@@ -76,10 +78,52 @@ data class Guard(
     val minFreeGb: Double?, val waiting: List<String>, val stale: Boolean, val received: Double?,
 )
 
+/** A folder in a Radarr/Sonarr root folder that neither tracks; kind is "movie" or "series". */
+data class UmItem(val kind: String, val app: String, val name: String, val path: String, val hidden: Boolean)
+
+data class Unmanaged(val items: List<UmItem> = emptyList(), val errors: Map<String, String> = emptyMap())
+
+data class UmFile(val name: String, val size: Double)
+
+/** A TMDb (movie) or TVDB (series) title the folder may be. */
+data class UmMatch(
+    val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String,
+    val inLibrary: Boolean, val libraryPath: String?,
+)
+
+/** What POST /api/unmanaged/lookup returns. */
+data class UmLookup(
+    val app: String, val query: String, val files: List<UmFile>, val adoptable: Boolean, val why: String,
+    val matches: List<UmMatch>, val profiles: List<Pair<Int, String>>, val profile: Int?,
+) {
+    companion object {
+        fun parse(text: String): UmLookup {
+            val j = JSONObject(text)
+            return UmLookup(
+                app = j.str("app") ?: "", query = j.str("query") ?: "",
+                files = j.arr("files").objects().map { UmFile(it.str("name") ?: "", it.dbl("size") ?: 0.0) },
+                adoptable = j.bool("adoptable"), why = j.str("why") ?: "",
+                matches = j.arr("matches").objects().mapNotNull { m ->
+                    val id = m.dbl("id")?.toInt() ?: return@mapNotNull null
+                    UmMatch(
+                        id = id, title = m.str("title") ?: "", year = m.dbl("year")?.toInt(),
+                        poster = m.str("poster"), overview = m.str("overview") ?: "",
+                        inLibrary = m.bool("in_library"), libraryPath = m.str("library_path"),
+                    )
+                },
+                profiles = j.arr("profiles").objects().mapNotNull { p ->
+                    p.dbl("id")?.toInt()?.let { it to (p.str("name") ?: it.toString()) }
+                },
+                profile = j.dbl("profile")?.toInt(),
+            )
+        }
+    }
+}
+
 data class Overview(
     val generated: Double?, val settings: Settings, val status: Status,
     val pending: List<Item>, val rows: List<Item>, val titles: Map<String, Item>,
-    val events: List<Event>, val guard: Guard?,
+    val events: List<Event>, val guard: Guard?, val unmanaged: Unmanaged = Unmanaged(),
 ) {
     /** The « Vérifiés » list: the history over each row, then rows checked before it existed. */
     val checked: List<Item> by lazy {
@@ -143,6 +187,17 @@ data class Overview(
                         waiting = g.arr("waiting").strings(), stale = g.bool("stale"), received = g.dbl("received"),
                     )
                 },
+                unmanaged = j.obj("unmanaged")?.let { u ->
+                    Unmanaged(
+                        items = u.arr("items").objects().map {
+                            UmItem(
+                                kind = it.str("kind") ?: "movie", app = it.str("app") ?: "",
+                                name = it.str("name") ?: "", path = it.str("path") ?: "", hidden = it.bool("hidden"),
+                            )
+                        },
+                        errors = u.obj("errors").strMap(),
+                    )
+                } ?: Unmanaged(),
             )
         }
 
@@ -169,6 +224,8 @@ data class Overview(
                 seen = (e.dbl("seen") ?: 0.0).toInt(), size = e.dbl("size") ?: 0.0,
                 score = e.dbl("score") ?: 0.0, keep = e.arr("keep").strings(), cut = e.arr("cut").strings(),
                 longCut = e.bool("long_cut"), stages = stages,
+                langs = e.obj("langs")?.let { o -> o.keys().asSequence().associateWith { o.arr(it).strings() } }
+                    ?: emptyMap(),
                 closest = e.arr("closest").objects().map {
                     Rel(
                         title = it.str("title") ?: "", indexer = it.str("indexer"),

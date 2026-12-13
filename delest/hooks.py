@@ -7,7 +7,7 @@ import time
 from typing import Dict, Optional
 
 from .common import env, log
-from .importer import slim_import, slim_pending_hashes
+from .importer import SlimUnverifiable, slim_import_result, slim_pending_hashes
 
 
 # ---------------------------------------------------------------------------
@@ -75,10 +75,15 @@ def hook_server(port: int):
                     raise ValueError("hash attendu")
                 if not isinstance(path, str) or not path.startswith("/") or len(path) > 4096:
                     raise ValueError("chemin absolu attendu")
-                imported = slim_import(hash_, folder=path)
-                return self._reply(200, {"imported": imported, "pending": slim_pending_hashes()})
+                # écarté : « importé » pour un flood-sync plus ancien (pas
+                # d'import normal), « rejected » pour qu'il le supprime
+                done = slim_import_result(hash_, folder=path)
+                return self._reply(200, {"imported": bool(done), "rejected": done == "rejected",
+                                         "pending": slim_pending_hashes()})
             except ValueError as exc:      # JSONDecodeError en hérite
                 return self._reply(400, {"error": str(exc)})
+            except SlimUnverifiable as exc:  # attend : le rapatrieur réessaie
+                return self._reply(503, {"error": str(exc)})
             except Exception as exc:       # *arr injoignable : le rapatrieur réessaie
                 return self._reply(502, {"error": str(exc)})
 

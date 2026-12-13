@@ -56,7 +56,8 @@ fun every(m: Double): String {
 val RESULT = mapOf(
     "grabbed" to "Allègement lancé", "imported" to "Remplacé", "nothing" to "Rien de plus léger",
     "failed" to "Échec", "lost" to "Abandonné", "alert" to "Alerte", "old" to "Vérifié",
-    "settings" to "Réglage", "pending" to "En cours",
+    "settings" to "Réglage", "pending" to "En cours", "rejected" to "Écarté (langues)",
+    "adopted" to "Rattaché",
 )
 
 private val CF_LABELS = mapOf("Language: Original + French" to "VF", "Special Edition" to "version longue")

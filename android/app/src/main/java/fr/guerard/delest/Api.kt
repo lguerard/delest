@@ -32,6 +32,25 @@ class Api(private val base: String) {
         Unit
     }
 
+    suspend fun unmanagedLookup(kind: String, path: String, term: String?): UmLookup = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("kind", kind).put("path", path)
+        if (!term.isNullOrBlank()) body.put("term", term.trim())
+        UmLookup.parse(call("POST", "/api/unmanaged/lookup", body))
+    }
+
+    /** Adds the title to Radarr/Sonarr at that very folder; returns « Titre (année) » and the app. */
+    suspend fun unmanagedAdopt(kind: String, path: String, id: Int, profile: Int): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            val r = JSONObject(call("POST", "/api/unmanaged/adopt",
+                JSONObject().put("kind", kind).put("path", path).put("id", id).put("profile", profile)))
+            r.optString("label") to r.optString("app")
+        }
+
+    suspend fun unmanagedHide(path: String, hidden: Boolean) = withContext(Dispatchers.IO) {
+        call("POST", "/api/unmanaged/hide", JSONObject().put("path", path).put("hidden", hidden))
+        Unit
+    }
+
     private fun call(method: String, path: String, body: JSONObject?): String {
         val conn = URL(base + path).openConnection() as HttpURLConnection
         try {

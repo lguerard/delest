@@ -96,9 +96,9 @@ fun resultColor(result: String?): Color {
     return when (result) {
         "imported", "ok" -> s.ok
         "grabbed", "candidate" -> MaterialTheme.colorScheme.primary
-        "failed", "lost", "bad" -> s.bad
+        "failed", "lost", "rejected", "bad" -> s.bad
         "alert", "pending", "warn" -> s.warn
-        "old", "settings", "info" -> s.info
+        "old", "settings", "adopted", "info" -> s.info
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
@@ -258,6 +258,14 @@ fun ExplainPanel(key: String, e: Explain) {
                     if (e.keep.isNotEmpty()) add("à garder : " + e.keep.joinToString(", "))
                     if (e.cut.isNotEmpty()) add("version : " + e.cut.joinToString(", "))
                     else if (e.longCut) add("version longue")
+                    val audio = e.langs["audio"].orEmpty()
+                    val subs = e.langs["subs"].orEmpty()
+                    if (audio.isNotEmpty() || subs.isNotEmpty()) add(
+                        "langues à garder : " + listOfNotNull(
+                            audio.takeIf { it.isNotEmpty() }?.let { "audio " + it.joinToString(", ") },
+                            subs.takeIf { it.isNotEmpty() }?.let { "sous-titres " + it.joinToString(", ") },
+                        ).joinToString(" · "),
+                    )
                 }
                 Meta("Actuel : ${bytes(e.size)}, score ${fr.guerard.delest.num(e.score)}" +
                     if (keep.isNotEmpty()) " · " + keep.joinToString(" · ") else "")

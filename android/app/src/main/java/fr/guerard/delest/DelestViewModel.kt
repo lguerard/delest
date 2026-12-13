@@ -100,6 +100,37 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Looks a folder up; the error, if any, goes back to the screen. */
+    suspend fun unmanagedLookup(item: UmItem, term: String?): UmLookup =
+        (api() ?: throw ApiError("pas de serveur")).unmanagedLookup(item.kind, item.path, term)
+
+    /** true once added: the folder leaves the list on the reload. */
+    suspend fun unmanagedAdopt(item: UmItem, id: Int, profile: Int): Boolean {
+        val api = api() ?: return false
+        return try {
+            val (label, app) = api.unmanagedAdopt(item.kind, item.path, id, profile)
+            _state.update { it.copy(message = "$label rattaché à $app : Délest le vérifiera comme les autres titres.") }
+            load(true)
+            true
+        } catch (e: Exception) {
+            _state.update { it.copy(message = friendly(e)) }
+            false
+        }
+    }
+
+    fun unmanagedHide(item: UmItem, hidden: Boolean) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.unmanagedHide(item.path, hidden)
+                _state.update { it.copy(message = "« ${item.name} » " + if (hidden) "masqué" else "affiché") }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Masquage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     fun messageShown() = _state.update { it.copy(message = null) }
 
     companion object {

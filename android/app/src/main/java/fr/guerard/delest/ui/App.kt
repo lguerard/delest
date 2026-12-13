@@ -161,6 +161,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     var now by remember { mutableDoubleStateOf(nowSec()) }
     var pulling by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var unmanaged by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val uri = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -188,7 +189,8 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             vm.messageShown()
         }
     }
-    BackHandler(enabled = tab != Tab.Overview) { tabIndex = 0 }
+    BackHandler(enabled = tab != Tab.Overview && !unmanaged) { tabIndex = 0 }
+    BackHandler(enabled = unmanaged) { unmanaged = false }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val d = state.data
@@ -198,7 +200,13 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
         topBar = {
             TopAppBar(
                 scrollBehavior = scroll,
+                navigationIcon = {
+                    if (unmanaged) IconButton(onClick = { unmanaged = false }) {
+                        Icon(painterResource(R.drawable.ic_back), contentDescription = "Retour", Modifier.size(22.dp))
+                    }
+                },
                 title = {
+                    if (unmanaged) Text("Non suivis", fontWeight = FontWeight.SemiBold) else
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
@@ -230,6 +238,12 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Icon(painterResource(R.drawable.ic_more), contentDescription = "Plus", Modifier.size(22.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            val n = d?.unmanaged?.items?.count { !it.hidden } ?: 0
+                            DropdownMenuItem(
+                                text = { Text("Dossiers non suivis" + if (n > 0) " ($n)" else "") },
+                                leadingIcon = { Ico(R.drawable.ic_folder) },
+                                onClick = { menu = false; unmanaged = true },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Ouvrir la page web") },
                                 leadingIcon = { Ico(R.drawable.ic_external) },
@@ -253,8 +267,8 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             NavigationBar {
                 Tab.entries.forEachIndexed { i, t ->
                     NavigationBarItem(
-                        selected = tab == t,
-                        onClick = { tabIndex = i },
+                        selected = tab == t && !unmanaged,
+                        onClick = { tabIndex = i; unmanaged = false },
                         label = { Text(t.label) },
                         icon = {
                             val n = when (t) {
@@ -275,13 +289,13 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(LocalServer provides state.server) {
                 Column(Modifier.fillMaxSize()) {
-                    if (tab != Tab.Overview) FilterBar(filter) { query = it.query; kind = it.kind }
+                    if (tab != Tab.Overview || unmanaged) FilterBar(filter) { query = it.query; kind = it.kind }
                     PullToRefreshBox(
                         isRefreshing = pulling && state.loading,
                         onRefresh = { pulling = true; vm.load(true) },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        when (tab) {
+                        if (unmanaged) UnmanagedScreen(d, filter, vm) else when (tab) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
                                 onSeeChecked = { tabIndex = Tab.Checked.ordinal },

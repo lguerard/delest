@@ -21,6 +21,9 @@ from .rules import (
 )
 from .engine import slim_set_interval, _slim_settings_file, slim_sonarr_v5
 from .hooks import guard_feed_snapshot
+from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
+
+UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -101,6 +104,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "rows": rows,
         "titles": hist["titles"],
         "events": hist["events"],
+        "unmanaged": unmanaged_overview(),
     }
     _slim_ui_cache.update(at=now, data=data)
     return data
@@ -164,7 +168,7 @@ def slim_ui_server(port: int):
             reply = lambda code, obj: self._send(code, json.dumps(obj, ensure_ascii=False).encode(),
                                                  "application/json; charset=utf-8")
             route = self.path.partition("?")[0]
-            if route not in ("/api/settings", "/api/exclude"):
+            if route not in ("/api/settings", "/api/exclude") and route not in UNMANAGED_ROUTES:
                 return self._send(404, b"not found", "text/plain; charset=utf-8")
             origin, host = self.headers.get("Origin"), self.headers.get("Host") or ""
             if (origin and origin not in (f"http://{host}", f"https://{host}")) or \
@@ -174,11 +178,19 @@ def slim_ui_server(port: int):
                 return reply(415, {"error": "JSON attendu"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
-                if not 0 < length <= 1024:
+                if not 0 < length <= (4096 if route in UNMANAGED_ROUTES else 1024):
                     raise ValueError("requête vide ou trop longue")
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
                     raise ValueError("objet JSON attendu")
+                if route == "/api/unmanaged/lookup":
+                    return reply(200, unmanaged_lookup(body.get("kind"), body.get("path"),
+                                                       body.get("term")))
+                if route == "/api/unmanaged/adopt":
+                    return reply(200, unmanaged_adopt(body.get("kind"), body.get("path"),
+                                                      body.get("id"), body.get("profile")))
+                if route == "/api/unmanaged/hide":
+                    return reply(200, {"changed": unmanaged_hide(body.get("path"), body.get("hidden"))})
                 if route == "/api/exclude":
                     if not isinstance(body.get("excluded"), bool):
                         raise ValueError("excluded (true/false) attendu")
