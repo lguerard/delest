@@ -238,7 +238,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Icon(painterResource(R.drawable.ic_more), contentDescription = "Plus", Modifier.size(22.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            val n = d?.unmanaged?.items?.count { !it.hidden } ?: 0
+                            val n = d?.unmanaged?.items?.count { !it.hidden && !it.isDup } ?: 0
                             DropdownMenuItem(
                                 text = { Text("Dossiers non suivis" + if (n > 0) " ($n)" else "") },
                                 leadingIcon = { Ico(R.drawable.ic_folder) },

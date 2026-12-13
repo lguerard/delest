@@ -60,16 +60,59 @@ def unmanaged_folders(kind: str) -> List[Dict]:
     return out
 
 
+# L'id inscrit dans le nom d'un dossier : « [tmdbid-N] » (Jellyfin, flood-sync,
+# Radarr), « {tmdb-N} » (Plex) ; « [tvdbid-N] » pour une série.
+_ID_TAG = {"movie": re.compile(r"[\[{]tmdb(?:id)?-(\d+)[\]}]", re.I),
+           "series": re.compile(r"[\[{]tvdb(?:id)?-(\d+)[\]}]", re.I)}
+_ID_KEY = {"movie": "tmdbId", "series": "tvdbId"}
+
+
+def folder_id(kind: str, name: str) -> Optional[int]:
+    """Pure : l'id TMDb (film) ou TVDB (série) écrit dans le nom du dossier."""
+    m = _ID_TAG[kind].search(name or "")
+    return int(m.group(1)) if m else None
+
+
+def _has_file(kind: str, t: Dict) -> bool:
+    if kind == "movie":
+        return bool(t.get("hasFile"))
+    return bool((t.get("statistics") or {}).get("episodeFileCount"))
+
+
+def _size_on_disk(t: Dict) -> float:
+    return float(t.get("sizeOnDisk") or (t.get("statistics") or {}).get("sizeOnDisk") or 0)
+
+
+def _duplicate(kind: str, t: Dict) -> Dict:
+    """Le titre de l'*arr dont un dossier non suivi est le doublon."""
+    return {"id": t.get(_ID_KEY[kind]), "title": t.get("title"), "year": t.get("year"),
+            "path": t.get("path"), "has_file": _has_file(kind, t), "size": _size_on_disk(t)}
+
+
 def unmanaged_overview() -> Dict:
-    """Pour la page : les dossiers non suivis, masqués à part ; les erreurs par appli."""
+    """Pour la page : les dossiers non suivis, masqués à part ; les erreurs par appli.
+
+    Un dossier dont le nom porte l'id d'un titre que l'*arr suit déjà (à un
+    autre dossier) est marqué ``duplicate`` : un doublon, pas un titre à
+    surveiller.
+    """
     hidden = set(unmanaged_hidden())
     items, errors = [], {}
     for kind, target in (("movie", common.RADARR), ("series", common.SONARR)):
         if not (target[1] and target[2]):
             continue
         try:
-            for f in unmanaged_folders(kind):
-                items.append({**f, "hidden": f["path"] in hidden})
+            folders = unmanaged_folders(kind)
+            library = {}
+            if any(folder_id(kind, f["name"]) for f in folders):
+                for t in common.arr_api(target, "get", "/api/v3/movie" if kind == "movie"
+                                        else "/api/v3/series") or []:
+                    if t.get(_ID_KEY[kind]):
+                        library[t[_ID_KEY[kind]]] = t
+            for f in folders:
+                owned = library.get(folder_id(kind, f["name"]))
+                items.append({**f, "hidden": f["path"] in hidden,
+                              "duplicate": _duplicate(kind, owned) if owned else None})
         except Exception as exc:
             errors[target[0]] = str(exc)
     items.sort(key=lambda f: f["name"].lower())
@@ -156,8 +199,11 @@ def unmanaged_lookup(kind: str, path: str, term: Optional[str] = None) -> Dict:
     if term is not None and (not isinstance(term, str) or not term.strip() or len(term) > 200):
         raise ValueError("recherche : 1 à 200 caractères")
     title, year = clean_folder_name(folder["name"])
+    tagged = folder_id(kind, folder["name"])
     if term:
         title = term = term.strip()
+    elif tagged:                      # l'id du nom : le bon titre, sans deviner
+        title = term = f"{'tmdb' if kind == 'movie' else 'tvdb'}:{tagged}"
     else:
         term = f"{title} {year}" if year else title
     if kind == "movie":
@@ -168,10 +214,19 @@ def unmanaged_lookup(kind: str, path: str, term: Optional[str] = None) -> Dict:
         found = common.arr_api(target, "get", "/api/v3/series/lookup", params={"term": title}) or []
         library = common.arr_api(target, "get", "/api/v3/series") or []
         idkey = "tvdbId"
-    matches = [{"id": m.get(idkey), "title": m.get("title"), "year": m.get("year"),
-                "poster": _poster(m), "overview": str(m.get("overview") or "")[:240],
-                "in_library": bool(m.get("id")), "library_path": m.get("path") if m.get("id") else None}
-               for m in found[:8] if m.get(idkey)]
+    owned = {t.get(idkey): t for t in library if t.get(idkey)}
+    matches = []
+    for m in found[:8]:
+        if not m.get(idkey):
+            continue
+        # suivi : dans la bibliothèque, ou un id de l'*arr dans la réponse
+        mine = owned.get(m[idkey]) or (m if m.get("id") else None)
+        matches.append({"id": m[idkey], "title": m.get("title"), "year": m.get("year"),
+                        "poster": _poster(m), "overview": str(m.get("overview") or "")[:240],
+                        "in_library": bool(mine), "library_path": mine.get("path") if mine else None,
+                        "has_file": _has_file(kind, mine) if mine else None,
+                        # un film suivi sans fichier peut reprendre ce dossier
+                        "relink": bool(mine) and kind == "movie" and not _has_file(kind, mine)})
     profiles = [{"id": p.get("id"), "name": p.get("name")}
                 for p in common.arr_api(target, "get", "/api/v3/qualityprofile") or []]
     used = Counter(t.get("qualityProfileId") for t in library if t.get("qualityProfileId"))
@@ -185,13 +240,14 @@ def unmanaged_lookup(kind: str, path: str, term: Optional[str] = None) -> Dict:
                                  "veut un dossier par film : à ranger d'abord")
     return {"kind": kind, "app": target[0], "name": folder["name"], "path": path,
             "query": term, "files": files, "adoptable": adoptable, "why": why,
-            "matches": matches, "profiles": profiles, "profile": profile}
+            "matches": matches, "profiles": profiles, "profile": profile,
+            "duplicate": _duplicate(kind, owned[tagged]) if tagged in owned else None}
 
 
-def _arr_add(target, path: str, payload: Dict) -> Dict:
-    """POST d'ajout ; un refus de l'*arr (400) remonte avec son propre message."""
+def _arr_add(target, path: str, payload: Dict, method: str = "post", **kw) -> Dict:
+    """Ajout (ou mise à jour) ; un refus de l'*arr (400) remonte avec son propre message."""
     try:
-        return common.arr_api(target, "post", path, json=payload) or {}
+        return common.arr_api(target, method, path, json=payload, **kw) or {}
     except Exception as exc:
         resp = getattr(exc, "response", None)
         try:
@@ -203,6 +259,32 @@ def _arr_add(target, path: str, payload: Dict) -> Dict:
         if resp is not None and resp.status_code == 400 and msgs:
             raise ValueError(f"{target[0]} refuse : {' ; '.join(msgs)}") from exc
         raise
+
+
+def _relink_movie(target, folder: Dict, movie_id: int) -> Dict:
+    """Un film que Radarr suit sans fichier reprend ce dossier (et son fichier).
+
+    Seul le chemin de la fiche change (``moveFiles=false`` : rien n'est
+    déplacé), puis Radarr relit le dossier. Un film qui a déjà son fichier
+    est refusé : ce dossier en est alors un doublon.
+    """
+    movie = common.arr_api(target, "get", f"/api/v3/movie/{movie_id}") or {}
+    if movie.get("id") != movie_id:
+        raise ValueError("film introuvable dans Radarr")
+    if movie.get("hasFile"):
+        raise ValueError(f"déjà dans Radarr avec son fichier (dossier {movie.get('path')}) : "
+                         "ce dossier en est un doublon")
+    old = movie.get("path")
+    movie.update(path=folder["path"], rootFolderPath=folder["root"])
+    _arr_add(target, f"/api/v3/movie/{movie_id}", movie, method="put", params={"moveFiles": "false"})
+    common.arr_api(target, "post", "/api/v3/command", json={"name": "RescanMovie", "movieId": movie_id})
+    label = f"{movie.get('title')} ({movie.get('year')})"
+    _slim_ui_cache.clear()
+    log(f"unmanaged: {folder['name']} relinked to Radarr's {label} (was {old})")
+    slim_record(None, {"at": time.time(), "result": "adopted", "label": label},
+                f"la fiche Radarr (sans fichier, dossier « {old} ») reprend le dossier "
+                f"« {folder['name']} », sans déplacement")
+    return {"label": label, "app": target[0], "id": movie_id}
 
 
 def unmanaged_adopt(kind: str, path: str, ext_id, profile) -> Dict:
@@ -231,7 +313,7 @@ def unmanaged_adopt(kind: str, path: str, ext_id, profile) -> Dict:
         if not item or item.get("tmdbId") != ext_id:
             raise ValueError("film introuvable sur TMDb")
         if item.get("id"):
-            raise ValueError(f"déjà dans Radarr (dossier {item.get('path')})")
+            return _relink_movie(target, folder, item["id"])
         payload = {**item, "qualityProfileId": profile, "rootFolderPath": folder["root"],
                    "path": path, "monitored": True, "minimumAvailability": "released",
                    "addOptions": {"searchForMovie": False, "monitor": "movieOnly"}}

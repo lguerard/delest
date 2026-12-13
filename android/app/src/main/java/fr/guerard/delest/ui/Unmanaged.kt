@@ -61,6 +61,7 @@ import coil.compose.AsyncImage
 import fr.guerard.delest.DelestViewModel
 import fr.guerard.delest.Overview
 import fr.guerard.delest.R
+import fr.guerard.delest.UmDup
 import fr.guerard.delest.UmItem
 import fr.guerard.delest.UmLookup
 import fr.guerard.delest.UmMatch
@@ -78,7 +79,8 @@ private fun UmItem.uiKind() = if (kind == "movie") "movie" else "season"
 @Composable
 fun UnmanagedScreen(d: Overview, filter: Filter, vm: DelestViewModel) {
     val all = d.unmanaged.items.filter { filter.matches(it.name, "", it.uiKind()) }
-    val shown = all.filter { !it.hidden }
+    val shown = all.filter { !it.hidden && !it.isDup }
+    val dups = all.filter { !it.hidden && it.isDup }
     val hidden = all.filter { it.hidden }
     LazyColumn(contentPadding = PADDING, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "intro") {
@@ -94,10 +96,12 @@ fun UnmanagedScreen(d: Overview, filter: Filter, vm: DelestViewModel) {
         if (shown.isEmpty()) item(key = "empty") {
             Empty(
                 R.drawable.ic_check,
-                if (hidden.isNotEmpty()) "Rien d'autre que les dossiers masqués." else "Tout est suivi par Radarr ou Sonarr.",
+                if (hidden.isNotEmpty() || dups.isNotEmpty()) "Rien d'autre que les doublons et les dossiers masqués."
+                else "Tout est suivi par Radarr ou Sonarr.",
             )
         }
         items(shown.take(300), key = { u -> "um:" + u.path }) { u -> UmCard(u, vm) }
+        if (dups.isNotEmpty()) item(key = "dups") { DupGroup(dups, vm) }
         if (hidden.isNotEmpty()) item(key = "hidden") { HiddenGroup(hidden, vm) }
     }
 }
@@ -118,8 +122,12 @@ private fun UmCard(um: UmItem, vm: DelestViewModel) {
                 ) { Ico(kindIcon(um.uiKind()), Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(um.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    KindTag(um.uiKind())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        KindTag(um.uiKind())
+                        if (um.duplicate != null) Pill("Doublon", LocalStatus.current.warn)
+                    }
                     Meta(um.app + " · " + um.path)
+                    um.duplicate?.let { d -> Meta(dupText(um.app, d)) }
                 }
                 IconButton(onClick = { vm.unmanagedHide(um, true) }) {
                     Icon(
@@ -128,8 +136,11 @@ private fun UmCard(um: UmItem, vm: DelestViewModel) {
                     )
                 }
             }
-            if (!open) {
-                FilledTonalButton(onClick = { open = true }) { Text("Surveiller…") }
+            // un doublon avec fichier n'a rien à surveiller ; sans fichier (film), sa fiche peut reprendre ce dossier
+            val dup = um.duplicate
+            val can = dup == null || (!dup.hasFile && um.kind == "movie")
+            if (!open && can) {
+                FilledTonalButton(onClick = { open = true }) { Text(if (dup != null) "Rattacher…" else "Surveiller…") }
             }
             AnimatedVisibility(open) { if (open) AdoptPanel(um, vm) { open = false } }
         }
@@ -155,7 +166,7 @@ private fun AdoptPanel(um: UmItem, vm: DelestViewModel, onClose: () -> Unit) {
                 val r = vm.unmanagedLookup(um, t)
                 look = r
                 term = r.query
-                sel = r.matches.firstOrNull { m -> !m.inLibrary }?.id
+                sel = r.matches.firstOrNull { m -> !m.inLibrary || m.relink }?.id
                 if (profile == null || r.profiles.none { p -> p.first == profile }) profile = r.profile
             } catch (e: Exception) {
                 error = "Recherche impossible : " + DelestViewModel.friendly(e)
@@ -196,7 +207,8 @@ private fun AdoptPanel(um: UmItem, vm: DelestViewModel, onClose: () -> Unit) {
                     )
                     if (l.matches.isEmpty()) Meta("Aucun titre trouvé : essaie une autre recherche.")
                     l.matches.forEach { m -> MatchRow(m, l.app, m.id == sel) { sel = m.id } }
-                    if (l.profiles.isNotEmpty()) {
+                    val relink = l.matches.firstOrNull { m -> m.id == sel }?.relink == true
+                    if (l.profiles.isNotEmpty() && !relink) {
                         Text("Profil de qualité", style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             l.profiles.forEach { (id, name) ->
@@ -216,9 +228,11 @@ private fun AdoptPanel(um: UmItem, vm: DelestViewModel, onClose: () -> Unit) {
                             }
                         },
                         enabled = sel != null && profile != null && !busy, modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (busy) "Ajout…" else "Surveiller avec " + l.app) }
+                    ) { Text(if (busy) "Ajout…" else (if (relink) "Rattacher à la fiche " else "Surveiller avec ") + l.app) }
                     Meta(
-                        "Rien n'est téléchargé ni déplacé : ${l.app} reconnaît le fichier déjà là, puis Délest le " +
+                        if (relink) "Seul le dossier de la fiche change : elle garde son profil, rien n'est téléchargé ni " +
+                            "déplacé. ${l.app} reconnaît le fichier, puis Délest le vérifie comme les autres."
+                        else "Rien n'est téléchargé ni déplacé : ${l.app} reconnaît le fichier déjà là, puis Délest le " +
                             "vérifie comme les autres (mêmes langues, même qualité, plus léger).",
                     )
                 }
@@ -240,7 +254,7 @@ private fun MatchRow(m: UmMatch, app: String, selected: Boolean, onPick: () -> U
         color = if (selected) c.secondaryContainer else c.surface,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) c.primary else c.outlineVariant),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !m.inLibrary, onClick = onPick),
+            .clickable(enabled = !m.inLibrary || m.relink, onClick = onPick),
     ) {
         Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val mod = Modifier.size(36.dp, 54.dp).clip(RoundedCornerShape(6.dp)).background(c.surfaceContainerHighest)
@@ -252,13 +266,59 @@ private fun MatchRow(m: UmMatch, app: String, selected: Boolean, onPick: () -> U
                 Text(
                     m.title + (m.year?.let { " ($it)" } ?: ""), style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (m.inLibrary) c.onSurfaceVariant else c.onSurface,
+                    color = if (m.inLibrary && !m.relink) c.onSurfaceVariant else c.onSurface,
                 )
                 Text(
-                    if (m.inLibrary) "déjà dans $app" + (m.libraryPath?.let { " ($it)" } ?: "") else m.overview,
+                    when {
+                        m.relink -> "dans $app, sans fichier : la fiche reprendra ce dossier"
+                        m.inLibrary -> "déjà dans $app" + (if (m.hasFile == false) "" else ", avec son fichier") +
+                            (m.libraryPath?.let { " ($it)" } ?: "") + " : ce dossier en est un doublon"
+                        else -> m.overview
+                    },
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+private fun dupText(app: String, d: UmDup): String =
+    "déjà dans $app : ${d.path} · " + if (d.hasFile) "avec son fichier" + (if (d.size > 0) " (${bytes(d.size)})" else "")
+    else "sans fichier"
+
+/** Folders whose title the *arr already tracks, with its file, at another folder. */
+@Composable
+private fun DupGroup(dups: List<UmItem>, vm: DelestViewModel) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Card(
+        shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Doublons : déjà suivis ailleurs", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(
+                    dups.size.toString(), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                )
+            }
+            Ico(if (open) R.drawable.ic_chev_up else R.drawable.ic_chev, Modifier.size(20.dp))
+        }
+        AnimatedVisibility(open) {
+            Column(
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Meta(
+                    "Radarr/Sonarr ont déjà ces titres (même id TMDb/TVDB dans le nom), avec leur fichier, ailleurs. " +
+                        "Ces dossiers font double emploi : à masquer, ou à supprimer à la main une fois la bonne copie choisie.",
+                )
+                dups.take(300).forEach { UmCard(it, vm) }
             }
         }
     }

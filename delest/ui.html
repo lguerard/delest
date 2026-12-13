@@ -620,6 +620,8 @@ async function api(url, body) {
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
+// Un doublon : un titre que l'*arr suit déjà, à un autre dossier, avec son fichier.
+const umDup = (it) => !!(it.duplicate && it.duplicate.has_file);
 async function umLookup(it, term) {
   const prev = umLook.get(it.path) || {};
   umNotice = "";
@@ -628,21 +630,23 @@ async function umLookup(it, term) {
   try {
     const d = await api("api/unmanaged/lookup", term ? { kind: it.kind, path: it.path, term: term }
       : { kind: it.kind, path: it.path });
-    const first = d.matches.find((m) => !m.in_library);
+    const first = d.matches.find((m) => !m.in_library || m.relink);
     umLook.set(it.path, { data: d, sel: first ? first.id : null, profile: d.profile, term: term || d.query });
   } catch (e) {
     umLook.set(it.path, { ...prev, loading: false, error: "Recherche impossible : " + e.message });
   }
   render();
 }
+function umSelected(st) { return st.data && st.data.matches.find((m) => m.id === st.sel); }
 async function umAdopt(it) {
-  const st = umLook.get(it.path);
+  const st = umLook.get(it.path), m = umSelected(st);
   st.busy = true; st.error = "";
   render();
   try {
     const r = await api("api/unmanaged/adopt", { kind: it.kind, path: it.path, id: st.sel, profile: Number(st.profile) });
     umLook.delete(it.path);
-    umNotice = r.label + " rattaché à " + r.app + " : Délest le vérifiera comme les autres titres.";
+    umNotice = m && m.relink ? r.label + " : la fiche " + r.app + " reprend ce dossier et son fichier."
+      : r.label + " rattaché à " + r.app + " : Délest le vérifiera comme les autres titres.";
     await load(true);
   } catch (e) {
     st.busy = false; st.error = e.message;
@@ -653,6 +657,10 @@ async function umHide(it, hidden) {
   try { await api("api/unmanaged/hide", { path: it.path, hidden: hidden }); }
   catch (e) { umNotice = "Masquage refusé : " + e.message; }
   load(true);
+}
+function dupText(app, d) {
+  return "déjà dans " + app + " : " + d.path + " · " + (d.has_file ? "avec son fichier" + (d.size ? " (" + size(d.size) + ")" : "")
+    : "sans fichier");
 }
 function umPanel(it, st) {
   if (st.loading) return h("div", { class: "panel" }, h("div", { class: "meta", text: "Recherche du titre…" }));
@@ -669,54 +677,76 @@ function umPanel(it, st) {
     h("button", { class: "act back", type: "button", onclick: () => umLookup(it, inp.value.trim()) }, icon("search"), h("span", { class: "lbl", text: "chercher" }))));
   if (!d.matches.length) kids.push(h("div", { class: "meta", text: "Aucun titre trouvé : essaie une autre recherche (" +
     (it.kind === "movie" ? "ou tmdb:27205" : "ou tvdb:371980") + ")." }));
-  else kids.push(h("div", { class: "matches", role: "radiogroup", "aria-label": "Titre" }, d.matches.map((m) =>
-    h("button", { type: "button", role: "radio", "aria-checked": String(m.id === st.sel),
-      class: "match" + (m.id === st.sel ? " on" : "") + (m.in_library ? " off" : ""), disabled: m.in_library ? "disabled" : null,
+  else kids.push(h("div", { class: "matches", role: "radiogroup", "aria-label": "Titre" }, d.matches.map((m) => {
+    const off = m.in_library && !m.relink;
+    const note = m.relink ? "dans " + d.app + ", sans fichier : la fiche reprendra ce dossier"
+      : m.in_library ? "déjà dans " + d.app + (m.has_file === false ? "" : ", avec son fichier") +
+        (m.library_path ? " (" + m.library_path + ")" : "") + " : ce dossier en est un doublon" : m.overview;
+    return h("button", { type: "button", role: "radio", "aria-checked": String(m.id === st.sel),
+      class: "match" + (m.id === st.sel ? " on" : "") + (off ? " off" : ""), disabled: off ? "disabled" : null,
       onclick: () => { st.sel = m.id; render(); } },
       poster({ poster: m.poster, kind: it.kind === "movie" ? "movie" : "season" }, true),
       h("div", { style: { minWidth: 0 } }, h("div", { class: "title", text: m.title + (m.year ? " (" + m.year + ")" : "") }),
-        h("div", { class: "meta", text: m.in_library ? "déjà dans " + d.app + (m.library_path ? " (" + m.library_path + ")" : "") : m.overview }))))));
+        h("div", { class: "meta", text: note })));
+  })));
+  const m = umSelected(st), relink = !!(m && m.relink);
   const sel = h("select", { "aria-label": "Profil de qualité", onchange: (e) => { st.profile = e.target.value; } },
     d.profiles.map((p) => h("option", { value: String(p.id), selected: String(p.id) === String(st.profile) ? "selected" : null }, p.name)));
-  kids.push(h("div", { class: "um-go" }, h("label", { class: "meta" }, "Profil ", sel),
+  kids.push(h("div", { class: "um-go" }, relink ? null : h("label", { class: "meta" }, "Profil ", sel),
     h("button", { class: "btn", type: "button", disabled: !st.sel || st.busy ? "disabled" : null, onclick: () => umAdopt(it) },
-      st.busy ? "Ajout…" : "Surveiller avec " + d.app), close));
-  kids.push(h("div", { class: "meta", style: { marginTop: "8px" }, text: "Rien n'est téléchargé ni déplacé : " + d.app +
-    " reconnaît le fichier déjà là, puis Délest le vérifie comme les autres (mêmes langues, même qualité, plus léger)." }));
+      st.busy ? "Ajout…" : (relink ? "Rattacher à la fiche " : "Surveiller avec ") + d.app), close));
+  kids.push(h("div", { class: "meta", style: { marginTop: "8px" }, text: relink
+    ? "Seul le dossier de la fiche change : elle garde son profil, rien n'est téléchargé ni déplacé. " + d.app +
+      " reconnaît le fichier, puis Délest le vérifie comme les autres."
+    : "Rien n'est téléchargé ni déplacé : " + d.app +
+      " reconnaît le fichier déjà là, puis Délest le vérifie comme les autres (mêmes langues, même qualité, plus léger)." }));
   return h("div", { class: "panel" }, kids);
+}
+function umCard(it) {
+  const st = umLook.get(it.path), dup = it.duplicate;
+  // un doublon avec fichier n'a rien à surveiller ; sans fichier (film), sa fiche peut reprendre ce dossier
+  const can = !dup || (!dup.has_file && it.kind === "movie");
+  return h("article", { class: "card item um" }, poster({ kind: it.kind === "movie" ? "movie" : "season" }, true),
+    h("div", { class: "body" },
+      h("div", { class: "head" }, h("div", { class: "title", text: it.name }), kindTag(it.kind === "movie" ? "movie" : "season"),
+        dup ? h("span", { class: "kind", text: "Doublon" }) : null,
+        st || !can ? null : h("button", { class: "btn", type: "button", onclick: () => umLookup(it) }, dup ? "Rattacher…" : "Surveiller…"),
+        h("button", { class: "act", type: "button", title: "Ne plus montrer ce dossier ici (rien d'autre ne change)",
+          "aria-label": "masquer", onclick: () => umHide(it, true) }, icon("ban"), h("span", { class: "lbl", text: "masquer" }))),
+      h("div", { class: "meta", style: { overflowWrap: "anywhere" }, text: it.app + " · " + it.path }),
+      dup ? h("div", { class: "meta", style: { overflowWrap: "anywhere" }, text: dupText(it.app, dup) }) : null,
+      st ? umPanel(it, st) : null));
+}
+function umGroup(key, name, items, body) {
+  const d = h("details", { class: "card group", style: { marginTop: "12px" },
+    ontoggle: (e) => e.target.open ? openKeys.add(key) : openKeys.delete(key) },
+    h("summary", {}, h("span", { text: name }), h("span", { class: "n", text: String(items.length) }), icon("chev", "chev")), body);
+  if (openKeys.has(key)) d.open = true;
+  return d;
 }
 function viewUnmanaged() {
   const U = data.unmanaged || { items: [], errors: {} };
   const q = $("q").value.trim().toLowerCase();
   const ok = (it) => (!kind || (kind === "movie") === (it.kind === "movie")) && (!q || it.name.toLowerCase().includes(q));
-  const shown = U.items.filter((it) => !it.hidden && ok(it)), hidden = U.items.filter((it) => it.hidden && ok(it));
+  const visible = U.items.filter((it) => !it.hidden && ok(it)), hidden = U.items.filter((it) => it.hidden && ok(it));
+  const shown = visible.filter((it) => !umDup(it)), dups = visible.filter(umDup);
   const parts = [];
   if (umNotice) parts.push(h("div", { class: "banner info" }, icon("check"), h("div", { text: umNotice })));
   for (const [app, err] of Object.entries(U.errors || {}))
     parts.push(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: app + " : dossiers illisibles (" + err + ")" })));
   parts.push(h("div", { class: "meta", style: { margin: "0 2px 12px" }, text: "Dossiers que ni Radarr ni Sonarr ne suivent. " +
     "Rien ne change sans ton choix : « Surveiller » ajoute le titre à son dossier même, un dossier à la fois." }));
-  if (!shown.length) parts.push(empty("check", hidden.length ? "Rien d'autre que les dossiers masqués." : "Tout est suivi par Radarr ou Sonarr."));
-  else parts.push(h("div", { class: "list" }, shown.slice(0, 300).map((it) => {
-    const st = umLook.get(it.path);
-    return h("article", { class: "card item um" }, poster({ kind: it.kind === "movie" ? "movie" : "season" }, true),
-      h("div", { class: "body" },
-        h("div", { class: "head" }, h("div", { class: "title", text: it.name }), kindTag(it.kind === "movie" ? "movie" : "season"),
-          st ? null : h("button", { class: "btn", type: "button", onclick: () => umLookup(it) }, "Surveiller…"),
-          h("button", { class: "act", type: "button", title: "Ne plus montrer ce dossier ici (rien d'autre ne change)",
-            "aria-label": "masquer", onclick: () => umHide(it, true) }, icon("ban"), h("span", { class: "lbl", text: "masquer" }))),
-        h("div", { class: "meta", style: { overflowWrap: "anywhere" }, text: it.app + " · " + it.path }),
-        st ? umPanel(it, st) : null));
-  })));
-  if (hidden.length) {
-    const d = h("details", { class: "card group", style: { marginTop: "12px" },
-      ontoggle: (e) => e.target.open ? openKeys.add("um:hidden") : openKeys.delete("um:hidden") },
-      h("summary", {}, h("span", { text: "Masqués" }), h("span", { class: "n", text: String(hidden.length) }), icon("chev", "chev")),
-      h("ul", { class: "glist" }, hidden.map((it) => h("li", {}, h("span", { class: "title", text: it.name }),
-        h("button", { class: "act back", type: "button", onclick: () => umHide(it, false) }, icon("undo"), h("span", { class: "lbl", text: "afficher" }))))));
-    if (openKeys.has("um:hidden")) d.open = true;
-    parts.push(d);
-  }
+  if (!shown.length) parts.push(empty("check", hidden.length || dups.length ? "Rien d'autre que les doublons et les dossiers masqués."
+    : "Tout est suivi par Radarr ou Sonarr."));
+  else parts.push(h("div", { class: "list" }, shown.slice(0, 300).map(umCard)));
+  if (dups.length) parts.push(umGroup("um:dups", "Doublons : déjà suivis, avec leur fichier, à un autre dossier", dups,
+    h("div", { style: { padding: "0 12px 12px" } },
+      h("div", { class: "meta", style: { margin: "0 2px 10px" }, text: "Radarr/Sonarr ont déjà ces titres (même id TMDb/TVDB dans le nom), " +
+        "avec leur fichier, ailleurs. Ces dossiers font double emploi : à masquer, ou à supprimer à la main une fois la bonne copie choisie." }),
+      h("div", { class: "list" }, dups.slice(0, 300).map(umCard)))));
+  if (hidden.length) parts.push(umGroup("um:hidden", "Masqués", hidden,
+    h("ul", { class: "glist" }, hidden.map((it) => h("li", {}, h("span", { class: "title", text: it.name }),
+      h("button", { class: "act back", type: "button", onclick: () => umHide(it, false) }, icon("undo"), h("span", { class: "lbl", text: "afficher" })))))));
   return h("div", {}, parts);
 }
 
@@ -726,7 +756,7 @@ const TABS = [
   ["pending", "En cours", () => data.pending.length, viewPending],
   ["excluded", "Exclus", () => data.rows.filter((r) => r.status !== "candidate").length, viewExcluded],
   ["events", "Journal", () => data.events.length, viewEvents],
-  ["unmanaged", "Non suivis", () => ((data.unmanaged || {}).items || []).filter((i) => !i.hidden).length, viewUnmanaged],
+  ["unmanaged", "Non suivis", () => ((data.unmanaged || {}).items || []).filter((i) => !i.hidden && !umDup(i)).length, viewUnmanaged],
 ];
 
 function stat(k, ic, v, d, extra, cls) {
