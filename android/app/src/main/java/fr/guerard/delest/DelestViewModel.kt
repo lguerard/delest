@@ -1,0 +1,130 @@
+package fr.guerard.delest
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONException
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
+
+data class UiState(
+    val server: String? = null,
+    val data: Overview? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val connecting: Boolean = false,
+    val setupError: String? = null,
+    val message: String? = null,
+)
+
+class DelestViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("delest", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(UiState(server = prefs.getString("server", null)))
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private fun api() = _state.value.server?.let(::Api)
+
+    fun load(refresh: Boolean = false) {
+        val api = api() ?: return
+        if (_state.value.loading) return
+        _state.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            try {
+                val data = api.overview(refresh)
+                _state.update { it.copy(data = data, error = null, loading = false) }
+            } catch (e: Exception) {
+                _state.update { it.copy(error = friendly(e), loading = false) }
+            }
+        }
+    }
+
+    /** Try the address first; it is only kept once the page answered. */
+    fun connect(raw: String) {
+        val base = normalize(raw) ?: run {
+            _state.update { it.copy(setupError = "Adresse invalide : par exemple http://192.168.1.10:8098") }
+            return
+        }
+        _state.update { it.copy(connecting = true, setupError = null) }
+        viewModelScope.launch {
+            try {
+                val data = Api(base).overview(false)
+                prefs.edit().putString("server", base).apply()
+                _state.update { UiState(server = base, data = data) }
+            } catch (e: Exception) {
+                _state.update { it.copy(connecting = false, setupError = friendly(e)) }
+            }
+        }
+    }
+
+    fun forget() {
+        prefs.edit().remove("server").apply()
+        _state.value = UiState()
+    }
+
+    fun exclude(item: Item, excluded: Boolean) {
+        val api = api() ?: return
+        val key = item.excludeKey ?: return
+        viewModelScope.launch {
+            try {
+                api.exclude(key, excluded, item.excludeLabel ?: item.label)
+                _state.update {
+                    it.copy(message = if (excluded) "« ${item.excludeLabel ?: item.label} » exclu"
+                    else "« ${item.excludeLabel ?: item.label} » rétabli")
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Exclusion refusée : " + friendly(e)) }
+            }
+        }
+    }
+
+    fun setInterval(minutes: Double?) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.setInterval(minutes)
+                _state.update { it.copy(message = "Rythme : " + if (minutes == null) "valeur du .env" else every(minutes)) }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Réglage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
+    fun messageShown() = _state.update { it.copy(message = null) }
+
+    companion object {
+        /** « 192.168.1.10:8098/ » → « http://192.168.1.10:8098 ». */
+        fun normalize(raw: String): String? {
+            var s = raw.trim().trimEnd('/')
+            if (s.isEmpty()) return null
+            if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+            return try {
+                val u = URI(s)
+                if (u.host.isNullOrEmpty() || !(u.query.isNullOrEmpty() && u.fragment.isNullOrEmpty())) null
+                else s
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        fun friendly(e: Throwable): String = when (e) {
+            is ApiError -> e.message ?: "erreur du serveur"
+            is UnknownHostException -> "adresse inconnue (sur le bon réseau ?)"
+            is ConnectException -> "connexion refusée : Délest est-il lancé, sur ce port ?"
+            is SocketTimeoutException -> "pas de réponse (réseau local ou Tailscale ?)"
+            is JSONException -> "réponse inattendue : est-ce bien la page de Délest ?"
+            is IOException -> e.message ?: "erreur réseau"
+            else -> e.message ?: e.javaClass.simpleName
+        }
+    }
+}

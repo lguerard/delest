@@ -63,6 +63,29 @@ Internet sans une authentification devant (Cloudflare Access ou
 (origine vérifiée, JSON obligatoire). Le port du hook ne se publie jamais :
 seuls les conteneurs du même réseau docker l'utilisent.
 
+## Application Android
+
+Une application native (Kotlin, Jetpack Compose, Material You : les couleurs
+suivent le fond d'écran sur Android 12+), avec ce que montre la page :
+aperçu, vérifiés et leur détail release par release, file d'attente, exclus,
+journal, rythme et exclusions. Android 8 minimum.
+
+1. Télécharger `delest-x.y.z.apk` dans les
+   [Releases](https://github.com/lguerard/delest/releases) (étiquettes
+   `app-v…`) et l'installer (autoriser les sources inconnues).
+2. Saisir l'adresse de la page, par exemple `192.168.1.10:8098`.
+
+Elle parle à l'API de la page : même réseau local, ou Tailscale. Aucune
+adresse n'est inscrite dans l'application, et la page ne doit pas pour
+autant être exposée sur Internet. Les APK sont signés par une clé fixe du
+dépôt (`android/app/stable.keystore`) : une nouvelle version s'installe
+par-dessus l'ancienne.
+
+Compilation par GitHub Actions (`.github/workflows/android.yml`) ; une
+version publiée vient d'une étiquette `app-v1.2.3` ou de « Run workflow »
+avec une version. En local : `cd android && ./gradlew assembleRelease`
+(JDK 17, SDK Android).
+
 ## Lancer
 
 Image `ghcr.io/lguerard/delest:latest` (et `:sha-<commit>`), publiée à chaque

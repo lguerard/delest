@@ -1,0 +1,84 @@
+name: Android app
+
+# The native app (android/): built on every change, as an artifact.
+# A release (APK on the GitHub Releases page) comes from a tag app-v1.2.3,
+# or from "Run workflow" with a version.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+    tags: ["app-v*"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (e.g. 1.0.0); empty: build only"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Version
+        id: v
+        env:
+          INPUT: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then V="${REF_NAME#app-v}"; else V="$INPUT"; fi
+          if [ -n "$V" ]; then
+            echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version attendue : 1.2.3 ($V)"; exit 1; }
+            IFS=. read -r A B C <<< "$V"
+            echo "code=$((A * 10000 + B * 100 + C))" >> "$GITHUB_OUTPUT"
+            echo "name=$V" >> "$GITHUB_OUTPUT"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "name=0.0.${{ github.run_number }}-dev" >> "$GITHUB_OUTPUT"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        env:
+          CODE: ${{ steps.v.outputs.code }}
+          NAME: ${{ steps.v.outputs.name }}
+        run: |
+          chmod +x gradlew
+          build() { ./gradlew assembleRelease --no-daemon -PversionCode="$CODE" -PversionName="$NAME"; }
+          # Maven Central sometimes answers 429: one more try a minute later.
+          build || { sleep 60; build; }
+          cp app/build/outputs/apk/release/app-release.apk "delest-$NAME.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delest-${{ steps.v.outputs.name }}
+          path: android/delest-${{ steps.v.outputs.name }}.apk
+
+      - name: Release
+        if: steps.v.outputs.release == 'true' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-v${{ steps.v.outputs.name }}
+          name: Délest Android ${{ steps.v.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          files: android/delest-${{ steps.v.outputs.name }}.apk
+          body: |
+            Application Android native de Délest (Material You).
+            Installer l'APK, puis saisir l'adresse de la page Délest (réseau local ou Tailscale).
+
+            Native Android app for Délest (Material You). Install the APK, then enter the address of the Délest page (LAN or Tailscale).

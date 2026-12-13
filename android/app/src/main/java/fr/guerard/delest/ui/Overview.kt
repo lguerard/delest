@@ -1,0 +1,432 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package fr.guerard.delest.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import fr.guerard.delest.Guard
+import fr.guerard.delest.Item
+import fr.guerard.delest.Overview
+import fr.guerard.delest.R
+import fr.guerard.delest.Settings
+import fr.guerard.delest.ago
+import fr.guerard.delest.bytes
+import fr.guerard.delest.every
+import fr.guerard.delest.num
+import fr.guerard.delest.pct
+
+/** The page's state, as in the app bar: text and colour. */
+@Composable
+fun stateOf(d: Overview): Pair<String, Color> {
+    val s = LocalStatus.current
+    val st = d.status
+    return when {
+        !d.settings.enabled -> "Désactivé" to MaterialTheme.colorScheme.onSurfaceVariant
+        st.errors.isNotEmpty() -> "Erreur" to s.bad
+        st.paused.isNotEmpty() -> "En pause" to s.warn
+        st.running -> "Vérification…" to MaterialTheme.colorScheme.primary
+        else -> "Actif" to s.ok
+    }
+}
+
+@Composable
+fun OverviewTab(
+    d: Overview, now: Double, loadError: String?,
+    onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit,
+) {
+    val st = d.status
+    val s = d.settings
+    val status = LocalStatus.current
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Bannières : alertes, *arr injoignables, seedbox sans garde-fou, file pleine.
+        if (loadError != null) item { Banner("Chargement impossible : $loadError", status.bad) }
+        st.alerts.forEach { (app, title) ->
+            item {
+                val since = st.paused[app]?.let { " (depuis " + ago(it, now).removePrefix("il y a ") + ")" } ?: ""
+                Banner((if (app == "slim") "" else "$app : ") + title + since, status.warn)
+            }
+        }
+        st.errors.forEach { (app, err) -> item { Banner("$app injoignable : $err", status.bad) } }
+        val g = d.guard
+        if (g != null && g.enabled && !g.stale && g.state != null && g.state != "ok" && g.state != "disabled") {
+            item { Banner("seedbox-guard ne protège plus la seedbox : ${g.detail}.", status.bad) }
+        }
+        if (st.full) item {
+            Banner(
+                "Vérifications suspendues : ${d.pending.size} remplacements en cours (max ${s.maxPending}).",
+                status.info, R.drawable.ic_hourglass,
+            )
+        }
+
+        item { Rules(s) }
+        item { SavedCard(d, now) }
+
+        // Cartes deux par deux.
+        val cards = buildList<@Composable (Modifier) -> Unit> {
+            add { m -> NextCheckCard(d, now, m) }
+            if (g != null && g.enabled) add { m -> GuardCard(g, now, m) }
+            add { m -> RhythmCard(s, onInterval, m) }
+            add { m -> ToCheckCard(d, m) }
+            add { m -> PendingCountCard(d, m) }
+            add { m ->
+                StatCard(
+                    "Rien de plus léger", R.drawable.ic_layers, d.titles.values.count { it.result == "nothing" }.toString(),
+                    "vérifiés, détail disponible", m,
+                )
+            }
+        }
+        cards.chunked(2).forEachIndexed { i, pair ->
+            item(key = "cards:$i") {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
+        if (d.pending.isNotEmpty()) {
+            item(key = "pending:h") { SectionTitle("Remplacements en cours", R.drawable.ic_hourglass) }
+            items(d.pending.size) { i -> PendingCard(d.pending[i], d, now) }
+        }
+
+        val recent = d.checked.take(3)
+        if (recent.isNotEmpty()) {
+            item(key = "recent:h") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionTitle("Dernières vérifications", R.drawable.ic_inbox) }
+                    TextButton(onClick = onSeeChecked) { Text("Tout voir") }
+                }
+            }
+            items(recent, key = { "r:" + it.key }) { CheckedCard(it, d, now, onExclude) }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String, @DrawableRes icon: Int) {
+    Row(
+        Modifier.padding(top = 12.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Ico(icon, Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Rules(s: Settings) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!s.enabled) {
+            RuleChip(R.drawable.ic_ban, "Délest désactivé (DELEST_ENABLED=false) : lecture seule")
+        } else {
+            RuleChip(R.drawable.ic_logo, "au plus ${pct(s.ratio)} de la taille")
+            RuleChip(R.drawable.ic_check, "contenu identique")
+            RuleChip(R.drawable.ic_clock, "un titre toutes les ${every(s.intervalMin)}")
+            RuleChip(R.drawable.ic_refresh, "revu après ${num(s.recheckDays)} j")
+        }
+    }
+}
+
+@Composable
+private fun RuleChip(@DrawableRes icon: Int, text: String) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Ico(icon, Modifier.size(14.dp), MaterialTheme.colorScheme.primary)
+            Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun StatCard(
+    title: String, @DrawableRes icon: Int, value: String, detail: String?, modifier: Modifier = Modifier,
+    dot: Color? = null, extra: @Composable ColumnScope.() -> Unit = {},
+) {
+    Card(
+        modifier = modifier, shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Ico(icon, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (dot != null) Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            }
+            if (value.isNotEmpty()) {
+                Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            extra()
+        }
+    }
+}
+
+/** Space saved, replacement after replacement, with its curve. */
+@Composable
+private fun SavedCard(d: Overview, now: Double) {
+    val imp = d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null }
+        .sortedBy { it.at ?: 0.0 }
+    val saved = imp.sumOf { it.before!! - it.after!! }
+    val avg = if (imp.isEmpty()) 0.0 else 1 - imp.sumOf { it.after!! } / imp.sumOf { it.before!! }
+    val pts = mutableListOf<Pair<Double, Double>>()
+    var cum = 0.0
+    if (imp.isNotEmpty()) {
+        pts += ((imp[0].at ?: now) - 3600) to 0.0
+        imp.forEach { cum += it.before!! - it.after!!; pts += (it.at ?: now) to cum }
+    }
+    pts += now to cum
+    val on = MaterialTheme.colorScheme.onPrimaryContainer
+    Card(
+        shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Ico(R.drawable.ic_trend_down, Modifier.size(16.dp), on)
+                Text("Espace gagné", style = MaterialTheme.typography.labelLarge, color = on)
+            }
+            Text(
+                if (saved > 0) bytes(saved) else "—", style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.SemiBold, color = on,
+            )
+            Text(
+                if (imp.isNotEmpty()) "${imp.size} remplacement(s) · −${pct(avg)} en moyenne"
+                else "aucun remplacement pour l'instant",
+                style = MaterialTheme.typography.bodyMedium, color = on.copy(alpha = 0.8f),
+            )
+            if (pts.size >= 2) Sparkline(pts, on, Modifier.fillMaxWidth().height(64.dp).padding(top = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun Sparkline(points: List<Pair<Double, Double>>, color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val t0 = points.first().first
+        val t1 = points.last().first
+        val max = points.maxOf { it.second }.takeIf { it > 0 } ?: 1.0
+        val span = maxOf(1.0, t1 - t0)
+        val xy = points.map { (t, v) ->
+            Offset(((t - t0) / span * size.width).toFloat(), (size.height - 4f - v / max * (size.height - 8f)).toFloat())
+        }
+        val line = Path().apply { xy.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+        val area = Path().apply {
+            addPath(line)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+        }
+        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.3f), Color.Transparent)))
+        drawPath(line, color, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun NextCheckCard(d: Overview, now: Double, modifier: Modifier) {
+    val st = d.status
+    val nt = st.nextTick
+    val lt = st.lastTick
+    val next: String
+    val frac: Float
+    if (st.running) {
+        next = "en cours"; frac = 1f
+    } else if (nt == null || nt <= now + 60) {
+        next = "imminente"; frac = 1f
+    } else {
+        next = ago(nt, now)
+        frac = if (lt != null && nt > lt) ((now - lt) / (nt - lt)).toFloat() else 0f
+    }
+    StatCard(
+        "Prochaine vérification", R.drawable.ic_clock, next,
+        (if (st.nextKind == "movie") "un film" else "une saison") + " en priorité" +
+            (st.lastTick?.let { " · dernière " + ago(it, now) } ?: ""),
+        modifier,
+    ) {
+        Spacer(Modifier.weight(1f))
+        LinearProgressIndicator(
+            progress = { frac.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+    }
+}
+
+/** The seedbox's guard (seedbox-guard): space on the tightest disk, what waits for space. */
+@Composable
+private fun GuardCard(g: Guard, now: Double, modifier: Modifier) {
+    val s = LocalStatus.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    when {
+        g.stale -> StatCard("Seedbox", R.drawable.ic_disk, "?",
+            "flood-sync muet depuis " + ago(g.received, now).removePrefix("il y a "), modifier, s.warn)
+        g.state == null -> StatCard("Seedbox", R.drawable.ic_disk, "…", "garde-fou pas encore vérifié", modifier, muted)
+        g.state == "disabled" -> StatCard("Seedbox", R.drawable.ic_disk, "garde-fou off", g.detail, modifier, muted)
+        g.state != "ok" -> StatCard("Seedbox", R.drawable.ic_disk, "non protégée", "garde-fou arrêté : voir l'alerte", modifier, s.bad)
+        else -> StatCard(
+            "Seedbox", R.drawable.ic_disk, g.minFreeGb?.let { num(it) + " Go libres" } ?: "—",
+            (if (g.waiting.isNotEmpty()) "${g.waiting.size} en attente de place" else "rien en attente") +
+                (g.marginGb?.let { " · marge ${num(it)} Go" } ?: ""),
+            modifier, s.ok,
+        ) {
+            if (g.waiting.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    g.waiting.take(4).forEach { Pill(it.take(28), muted) }
+                    if (g.waiting.size > 4) Pill("+${g.waiting.size - 4}", muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RhythmCard(s: Settings, onInterval: (Double?) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val cur = s.intervalMin
+    val opts = (listOf(5.0, 10.0, 15.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 240.0)
+        .filter { it >= s.lo && it <= s.hi } + cur).distinct().sorted()
+    StatCard("Rythme", R.drawable.ic_pulse, "", null, modifier) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { open = true },
+            ) {
+                Row(
+                    Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        every(cur), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Ico(R.drawable.ic_chev, Modifier.padding(start = 4.dp).size(18.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                opts.forEach { m ->
+                    DropdownMenuItem(
+                        text = { Text(every(m), fontWeight = if (m == cur) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { open = false; if (m != cur) onInterval(m) },
+                        trailingIcon = { if (m == cur) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
+        if (s.overridden) {
+            Text(
+                "choisi ici (.env : ${every(s.intervalEnvMin)})", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Rétablir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onInterval(null) }.padding(vertical = 2.dp),
+            )
+        } else {
+            Text("valeur du .env", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (cur < 15) {
+            Text(
+                "Plus de requêtes aux trackers : surveiller le journal.", style = MaterialTheme.typography.bodySmall,
+                color = LocalStatus.current.warn,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToCheckCard(d: Overview, modifier: Modifier) {
+    val qm = d.queue.count { it.kind == "movie" }
+    val qs = d.queue.count { it.kind == "season" }
+    val a = MaterialTheme.colorScheme.primary
+    val b = MaterialTheme.colorScheme.tertiary
+    StatCard("À vérifier", R.drawable.ic_list, (qm + qs).toString(), null, modifier) {
+        Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            if (qm > 0) Box(Modifier.weight(qm.toFloat()).fillMaxHeight().background(a))
+            if (qs > 0) Box(Modifier.weight(qs.toFloat()).fillMaxHeight().background(b))
+        }
+        Legend(a, "$qm film(s)")
+        Legend(b, "$qs saison(s)")
+    }
+}
+
+@Composable
+private fun Legend(c: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(c))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PendingCountCard(d: Overview, modifier: Modifier) {
+    val n = d.pending.size
+    val max = maxOf(d.settings.maxPending, n)
+    StatCard("En cours", R.drawable.ic_hourglass, "$n / ${d.settings.maxPending}", "remplacements attendus", modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+            repeat(max) { i ->
+                Box(
+                    Modifier.weight(1f).height(8.dp).clip(CircleShape).background(
+                        if (i < n) LocalStatus.current.warn else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ),
+                )
+            }
+        }
+    }
+}
