@@ -453,13 +453,24 @@ def selftest() -> None:
                 q.append((target[0], method, path, kw.get("params"), kw.get("json")))
                 if path == "/api/v3/queue":
                     return radarr_queue if target[0] == "Radarr" else sonarr_queue
-                if path == "/api/v3/manualimport" and target[0] == "Radarr":
-                    return [{"path": "/d/f.mkv", "movie": {"id": 1}, "size": 8 * G},
-                            {"path": "/d/sample.mkv", "movie": {"id": 1}, "size": 1}]
                 if path == "/api/v3/manualimport":
-                    return [{"path": "/d/S/e1.mkv", "series": {"id": 7}, "episodes": [{"id": 71}]},
-                            {"path": "/d/S/e2.mkv", "series": {"id": 7}, "episodes": [{"id": 72}]},
-                            {"path": "/d/S/x.mkv", "series": {"id": 8}, "episodes": [{"id": 9}]}]
+                    p = kw.get("params") or {}
+                    if (p.get("movieId") or p.get("seriesId")) and not p.get("downloadId"):
+                        # comme Radarr/Sonarr : le dossier ignoré, la bibliothèque
+                        return [{"path": "/media/old.mkv", "movie": {"id": 1}, "size": 20 * G,
+                                 "series": {"id": 7}, "episodes": [{"id": 71}], "seasonNumber": 1}]
+                    base = p.get("folder") or ("/d" if target[0] == "Radarr" else "/d/S")
+                if path == "/api/v3/manualimport" and target[0] == "Radarr":
+                    return [{"path": f"{base}/f.mkv", "movie": {"id": 1}, "size": 8 * G},
+                            {"path": f"{base}/sample.mkv", "movie": {"id": 1}, "size": 1}]
+                if path == "/api/v3/manualimport":
+                    return [{"path": f"{base}/e1.mkv", "series": {"id": 7}, "episodes": [{"id": 71}],
+                             "seasonNumber": 1},
+                            {"path": f"{base}/e2.mkv", "series": {"id": 7}, "episodes": [{"id": 72}]},
+                            {"path": f"{base}/x.mkv", "series": {"id": 8}, "episodes": [{"id": 9}]},
+                            {"path": f"{base}/s2e1.mkv", "series": {"id": 7}, "episodes": [{"id": 81}],
+                             "seasonNumber": 2},                       # une autre saison
+                            {"path": "/ailleurs/e3.mkv", "series": {"id": 7}, "episodes": [{"id": 73}]}]
                 return None
             common.arr_api, importer._slim_queue_last = queue_arr, 0.0
             assert slim_queue_waiting(radarr_queue, {"AAAA1111", "BBBB2222"}) == {"AAAA1111"}
@@ -486,9 +497,11 @@ def selftest() -> None:
             # le hook : un dossier, jamais de downloadId (l'*arr prendrait celui de la seedbox)
             assert slim_import("bbbb2222", folder="/downloads/S") is True
             mi = [c for c in q if c[2] == "/api/v3/manualimport"][-1]
-            assert mi[3] == {"folder": "/downloads/S", "filterExistingFiles": "false",
-                             "seriesId": 7, "seasonNumber": 1}
+            # le dossier seul : avec seriesId sans downloadId, Sonarr renverrait
+            # les fichiers de la bibliothèque à la place
+            assert mi[3] == {"folder": "/downloads/S", "filterExistingFiles": "false"}
             cmd = [c for c in q if c[2] == "/api/v3/command"][-1][4]
+            assert [f["path"] for f in cmd["files"]] == ["/downloads/S/e1.mkv", "/downloads/S/e2.mkv"]
             assert [f["episodeIds"] for f in cmd["files"]] == [[71], [72]]
             assert {f["releaseType"] for f in cmd["files"]} == {"seasonPack"}
             assert slim_pending_hashes() == []
@@ -678,7 +691,12 @@ def selftest() -> None:
             if path == "/api/v3/moviefile":
                 return [mi("fre/eng", "fre/eng")]
             if path == "/api/v3/manualimport":
-                return [{**new_file, "movie": {"id": 1}, "size": 8 * G}]
+                if kw["params"].get("movieId") and not kw["params"].get("downloadId"):
+                    # comme Radarr : le fichier déjà dans la bibliothèque (non monté)
+                    return [{"path": "/media/MOVIES/Lourd (2020)/Lourd (2020).mkv",
+                             "movie": {"id": 1}, "size": 20 * G}]
+                return [{**new_file, "movie": {"id": 1}, "size": 8 * G},
+                        {"path": str(t / "sample.mkv"), "movie": None, "size": 1}]
             return None
         entry = {"key": "movie:1", "kind": "movie", "label": "Lourd (2020)", "id": 1, "since": 1,
                  "before": 20 * G, "after": 8 * G, "title": "Lourd.2020.MULTi.2160p-LITE"}
@@ -686,14 +704,14 @@ def selftest() -> None:
             state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, t / "slim.json"
             common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "", ""), lang_arr
             save_slim_state({"checked": {}, "pending": {"ABCD1234": dict(entry)}, "next": "movie", "failed": {}})
-            assert slim_import_result("abcd1234", "/downloads/Lourd") == "rejected"
+            assert slim_import_result("abcd1234", str(t)) == "rejected"
             assert ("post", "/api/v3/command") not in sent               # rien d'importé
             st = load_slim_state()
             assert st["pending"] == {} and "movie:1" in st["failed"]
             assert st["rejected"] == {"movie:1": ["Lourd.2020.MULTi.2160p-LITE"]}
             ttl = load_slim_history()["titles"]["movie:1"]
             assert ttl["result"] == "rejected" and "sous-titres en" in ttl["reason"]
-            assert slim_import_result("abcd1234", "/downloads/Lourd") == ""    # plus attendu
+            assert slim_import_result("abcd1234", str(t)) == ""    # plus attendu
             # la release n'est plus reprise : refusée d'office à la recherche suivante
             rels = slim_mark_rejected([{"title": "Lourd.2020.MULTi.2160p-LITE", "approved": True},
                                        {"title": "autre", "approved": True}], st["rejected"]["movie:1"])
@@ -705,13 +723,13 @@ def selftest() -> None:
             (t / "ok.mkv").write_bytes(head + ebml(0x18538067, ebml(0x1654AE6B, track(2, "fre")
                                        + track(2, "eng") + track(17, "fre") + track(17, "eng"))))
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
-            assert slim_import_result("abcd1234", "/downloads/Lourd") == "imported"
+            assert slim_import_result("abcd1234", str(t)) == "imported"
             assert ("post", "/api/v3/command") in sent
             # fichier introuvable (téléchargements non montés) : attend, rien de perdu
             new_file["path"] = str(t / "absent.mkv")
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
             try:
-                slim_import_result("abcd1234", "/downloads/Lourd")
+                slim_import_result("abcd1234", str(t))
                 raise AssertionError("invérifiable")
             except SlimUnverifiable:
                 pass
@@ -719,7 +737,7 @@ def selftest() -> None:
             # ancien fichier pas encore analysé : rien d'exigé, rien à lire
             common.arr_api = lambda target, method, path, **kw: (
                 [{"size": 1}] if path == "/api/v3/moviefile" else lang_arr(target, method, path, **kw))
-            assert slim_import_result("abcd1234", "/downloads/Lourd") == "imported"
+            assert slim_import_result("abcd1234", str(t)) == "imported"
             # le hook : écarté -> « rejected » (flood-sync le supprime), invérifiable -> 503
             import urllib.request
             hook = hook_server(0)
@@ -737,11 +755,11 @@ def selftest() -> None:
             common.arr_api = lang_arr
             new_file["path"] = str(t / "a.mkv")
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
-            got = hook_post({"hash": "abcd1234", "path": "/downloads/Lourd"})
+            got = hook_post({"hash": "abcd1234", "path": str(t)})
             assert got == (200, {"imported": True, "rejected": True, "pending": []}), got
             new_file["path"] = str(t / "absent.mkv")
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
-            code, body = hook_post({"hash": "abcd1234", "path": "/downloads/Lourd"})
+            code, body = hook_post({"hash": "abcd1234", "path": str(t)})
             assert code == 503 and "monté" in body["error"] and slim_pending_hashes() == ["ABCD1234"]
             hook.shutdown()
             hook.server_close()

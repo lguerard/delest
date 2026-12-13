@@ -2,7 +2,7 @@
 
 import shutil
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Dict, Optional, Set
 
 from . import common, media, state
@@ -19,6 +19,14 @@ def slim_import(hash_: Optional[str], folder: Optional[str] = None) -> bool:
         True une fois traité : importé, ou écarté (langues manquantes).
     """
     return bool(slim_import_result(hash_, folder))
+
+
+def _inside(path, folder: str) -> bool:
+    """Pure : ``path`` est ``folder`` (un fichier seul) ou dedans."""
+    if not path:
+        return False
+    p, f = PurePosixPath(path), PurePosixPath(folder)
+    return p == f or f in p.parents
 
 
 class SlimUnverifiable(RuntimeError):
@@ -119,15 +127,24 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
         return ""
     movie = entry.get("kind") == "movie"
     target = common.RADARR if movie else common.SONARR
-    # avec un downloadId, l'*arr ignorerait le dossier donné pour celui de
-    # son client (la seedbox) : l'un ou l'autre
-    params = {"folder": folder} if folder else {"downloadId": h}
-    params["filterExistingFiles"] = "false"
-    params.update({"movieId": entry["id"]} if movie
-                  else {"seriesId": entry["id"], "seasonNumber": entry["season"]})
+    # L'un ou l'autre : avec un downloadId, l'*arr prend le dossier de son
+    # client (la seedbox) ; avec le film ou la série SANS downloadId, il
+    # ignore le dossier et renvoie les fichiers déjà dans la bibliothèque
+    # (ManualImportController de Radarr et Sonarr). Le dossier seul, donc,
+    # et le tri ici.
+    if folder:
+        params = {"folder": folder, "filterExistingFiles": "false"}
+    else:
+        params = {"downloadId": h, "filterExistingFiles": "false"}
+        params.update({"movieId": entry["id"]} if movie
+                      else {"seriesId": entry["id"], "seasonNumber": entry["season"]})
     results = common.arr_api(target, "get", "/api/v3/manualimport", params=params) or []
+    if folder:                         # jamais un fichier hors du téléchargement
+        results = [r for r in results if _inside(r.get("path"), folder)]
     if movie:
-        items = [r for r in results if (r.get("movie") or {}).get("id") == entry["id"]]
+        # titre non reconnu (movie vide) : c'est bien ce téléchargement, le
+        # film est donné à l'import ; un autre film, non
+        items = [r for r in results if (r.get("movie") or {}).get("id", entry["id"]) == entry["id"]]
         files = [{"path": r["path"], "folderName": r.get("folderName"),
                   "movieId": entry["id"], "quality": r.get("quality"),
                   "languages": r.get("languages"), "releaseGroup": r.get("releaseGroup"),
@@ -135,7 +152,8 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
                  for r in sorted(items, key=lambda r: -(r.get("size") or 0))[:1]]
     else:
         items = [r for r in results if (r.get("series") or {}).get("id") == entry["id"]
-                 and r.get("episodes")]
+                 and r.get("episodes")
+                 and r.get("seasonNumber", entry["season"]) == entry["season"]]
         files = [{"path": r["path"], "folderName": r.get("folderName"),
                   "seriesId": entry["id"], "episodeIds": [e["id"] for e in r["episodes"]],
                   "quality": r.get("quality"), "languages": r.get("languages"),
