@@ -104,7 +104,7 @@ seuls les conteneurs du même réseau docker l'utilisent.
 Une application native (Kotlin, Jetpack Compose, Material You : les couleurs
 suivent le fond d'écran sur Android 12+), avec ce que montre la page :
 aperçu, vérifiés et leur détail release par release, file d'attente, exclus,
-journal, rythme et exclusions. Android 8 minimum.
+journal, rythme et exclusions, dossiers non suivis (menu ⋮). Android 8 minimum.
 
 1. Télécharger `delest-x.y.z.apk` dans les
    [Releases](https://github.com/lguerard/delest/releases) (étiquettes

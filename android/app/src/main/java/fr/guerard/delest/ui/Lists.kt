@@ -227,7 +227,7 @@ private fun QueueRow(r: Item, maxW: Double, now: Double, onExclude: (Item, Boole
 
 private val GROUPS = mapOf(
     "checked" to "Vérifiés récemment (revus après le délai)",
-    "failed" to "Mis de côté 24 h (recherche en échec)",
+    "failed" to "Mis de côté 24 h (échec ou release écartée)",
     "pending" to "Remplacement en cours",
 )
 private val PAREN_TAIL = Regex("""\s*\(.*\)$""")

@@ -105,7 +105,7 @@ Docker network use it.
 A native app (Kotlin, Jetpack Compose, Material You: its colours follow the
 wallpaper on Android 12+), with what the page shows: overview, checked titles
 and their release-by-release detail, the queue, excluded titles, the log, the
-pace and exclusions. Android 8 or later. The app is in French.
+pace and exclusions, unmanaged folders (⋮ menu). Android 8 or later. The app is in French.
 
 1. Download `delest-x.y.z.apk` from the
    [Releases](https://github.com/lguerard/delest/releases) (tags `app-v…`)
