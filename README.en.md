@@ -127,8 +127,11 @@ from an `app-v1.2.3` tag or from "Run workflow" with a version. Locally:
 
 ## Running
 
-Image `ghcr.io/lguerard/delest:latest` (and `:sha-<commit>`), published on
-every commit to `main`, after the self test.
+Image `ghcr.io/lguerard/delest:latest` (and `:X.Y.Z`, `:sha-<commit>`),
+published after the self test on every server change to `main`: a new
+version `vX.Y.Z` (GitHub release, notes = the commit message), written in the
+image (`DELEST_VERSION`, OCI label) for update tools such as updock. The
+`app-v…` tags are the Android app's.
 
 ```yaml
 services:

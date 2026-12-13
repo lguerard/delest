@@ -1,22 +1,49 @@
 name: Docker image
 
-# Every push to main -> ghcr.io/<owner>/delest:latest and :sha-<commit>
-# (amd64). The image runs the self-test while building.
+# Every push to main that changes the server -> a new server version vX.Y.Z
+# (the last one + 1 patch), the image ghcr.io/<owner>/delest:latest,
+# :X.Y.Z and :sha-<commit> (amd64, self-test run while building) carrying
+# it (DELEST_VERSION, OCI version label), then a GitHub release vX.Y.Z with
+# the commit message as notes. Without that version in the image, updock
+# took the newest GitHub release for it: the Android app's (app-v…).
 on:
   push:
     branches: [main]
-    paths-ignore: ["android/**", ".github/workflows/android.yml"]
+    # the app, or only the docs: no new server version
+    paths-ignore: ["android/**", ".github/workflows/android.yml", "README.md", "README.en.md", "LICENSE"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write          # the release
   packages: write
+
+concurrency:               # two merges in a row: one version each, in order
+  group: docker-image
+  cancel-in-progress: false
 
 jobs:
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # the tags, for the next version
+
+      - name: Version
+        id: v
+        run: |
+          LAST=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          if [ -z "$LAST" ]; then
+            # first server version: above the app's app-v1.1.1, which updock
+            # took for the server's until now (lower would read as a downgrade)
+            V=1.2.0
+          else
+            IFS=. read -r A B C <<< "${LAST#v}"
+            V="$A.$B.$((C + 1))"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Server version $V (previous: ${LAST:-none})"
+
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -29,7 +56,10 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest
+            type=raw,value=${{ steps.v.outputs.version }}
             type=sha,format=short
+          labels: |
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -37,5 +67,15 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: DELEST_VERSION=${{ steps.v.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          git log -1 --format=%B "$GITHUB_SHA" | grep -v -e '^Co-Authored-By:' -e '^Claude-Session:' > notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$V" -f target_commitish="$GITHUB_SHA" \
+            -f name="Délest $V" -F body=@notes.md -f make_latest=true > /dev/null
