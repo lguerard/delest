@@ -156,9 +156,9 @@ svg.i { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
   background: color-mix(in srgb, var(--c) 13%, transparent); }
 .p-grabbed, .p-imported, .p-candidate { --c: var(--ok); }
 .p-nothing, .p-checked, .p-excluded { --c: var(--muted); }
-.p-failed, .p-lost { --c: var(--bad); }
+.p-failed, .p-lost, .p-rejected { --c: var(--bad); }
 .p-alert, .p-pending { --c: var(--warn); }
-.p-old, .p-settings { --c: var(--info); }
+.p-old, .p-settings, .p-adopted { --c: var(--info); }
 .kind { font-size: 11px; font-weight: 650; color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
   padding: 0 6px; white-space: nowrap; margin-top: 2px; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
@@ -169,6 +169,25 @@ svg.i { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
   background: var(--surface); border-radius: 8px; padding: 3px 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .act:hover { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .act.back:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+
+/* Non suivis : un dossier, son identification, le rattachement */
+.btn { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 10px; padding: 7px 14px;
+  background: var(--accent); color: var(--on-accent); font-weight: 650; font-size: 13.5px; cursor: pointer; }
+.btn[disabled] { opacity: .5; cursor: default; }
+.um .head .btn { margin-left: auto; }
+.um .head .title { overflow-wrap: anywhere; }
+.um .head .act { margin-left: 0; }
+.um-search { display: flex; gap: 8px; margin: 10px 0; }
+.um-search input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+  background: var(--surface); font-size: 16px; }
+.matches { display: grid; gap: 8px; }
+.match { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 8px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: var(--surface); cursor: pointer; }
+.match.on { border-color: var(--accent); background: var(--accent-soft); }
+.match.off { opacity: .55; cursor: default; }
+.match .meta { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.um-go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
+.um-go select { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; background: var(--surface); font-size: 14px; }
 
 /* Jauge de taille : la nouvelle taille face à l'actuelle, repère à la limite */
 .gauge { margin-top: 8px; max-width: 520px; }
@@ -411,9 +430,10 @@ function titleEl(r) {
 const RESULT = {
   grabbed: "Allègement lancé", imported: "Remplacé", nothing: "Rien de plus léger",
   failed: "Échec", lost: "Abandonné", alert: "Alerte", old: "Vérifié", settings: "Réglage",
+  rejected: "Écarté (langues)", adopted: "Rattaché",
 };
 const GROUPS = {
-  checked: "Vérifiés récemment (revus après le délai)", failed: "Mis de côté 24 h (recherche en échec)",
+  checked: "Vérifiés récemment (revus après le délai)", failed: "Mis de côté 24 h (échec ou release écartée)",
   pending: "Remplacement en cours",
 };
 const CF_LABELS = { "Language: Original + French": "VF", "Special Edition": "version longue" };
@@ -472,6 +492,10 @@ function explainEl(t) {
   if (e.keep && e.keep.length) keep.push("à garder : " + e.keep.join(", "));
   if (e.cut && e.cut.length) keep.push("version : " + e.cut.join(", "));
   else if (e.long_cut) keep.push("version longue");
+  const L = e.langs || {}, langs = [];
+  if ((L.audio || []).length) langs.push("audio " + L.audio.join(", "));
+  if ((L.subs || []).length) langs.push("sous-titres " + L.subs.join(", "));
+  if (langs.length) keep.push("langues à garder : " + langs.join(" · "));
   const stages = Object.entries(e.stages || {}).filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
   const rels = (e.closest || []).map((r) => h("div", { class: "rel" + (r.stage === 9 ? " kept" : "") },
     h("div", {}, h("div", { class: "release", style: { marginTop: 0, color: "var(--ink)" }, text: r.title || "" }),
@@ -571,7 +595,7 @@ function viewPending() {
   }));
 }
 
-const EV_COLOR = { grabbed: "ok", imported: "ok", nothing: "muted", failed: "bad", lost: "bad", alert: "warn", settings: "info", old: "info" };
+const EV_COLOR = { grabbed: "ok", imported: "ok", nothing: "muted", failed: "bad", lost: "bad", rejected: "bad", adopted: "info", alert: "warn", settings: "info", old: "info" };
 function viewEvents() {
   const list = data.events.filter((e) => matches({ label: e.label || "", key: e.key || "" }))
     .sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -584,12 +608,125 @@ function viewEvents() {
       e.text ? h("div", { class: "meta", style: { marginTop: "3px" }, text: e.text }) : null))));
 }
 
+// Dossiers que ni Radarr ni Sonarr ne suivent : rien sans un choix, dossier
+// par dossier. « Surveiller » cherche le titre, puis l'ajoute à l'*arr à ce
+// dossier même (ni téléchargement ni déplacement).
+const umLook = new Map();      // chemin -> { loading, error, data, sel, profile, term, busy }
+let umNotice = "";
+async function api(url, body) {
+  const r = await fetch(url, { method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+async function umLookup(it, term) {
+  const prev = umLook.get(it.path) || {};
+  umNotice = "";
+  umLook.set(it.path, { ...prev, loading: true, error: "" });
+  render();
+  try {
+    const d = await api("api/unmanaged/lookup", term ? { kind: it.kind, path: it.path, term: term }
+      : { kind: it.kind, path: it.path });
+    const first = d.matches.find((m) => !m.in_library);
+    umLook.set(it.path, { data: d, sel: first ? first.id : null, profile: d.profile, term: term || d.query });
+  } catch (e) {
+    umLook.set(it.path, { ...prev, loading: false, error: "Recherche impossible : " + e.message });
+  }
+  render();
+}
+async function umAdopt(it) {
+  const st = umLook.get(it.path);
+  st.busy = true; st.error = "";
+  render();
+  try {
+    const r = await api("api/unmanaged/adopt", { kind: it.kind, path: it.path, id: st.sel, profile: Number(st.profile) });
+    umLook.delete(it.path);
+    umNotice = r.label + " rattaché à " + r.app + " : Délest le vérifiera comme les autres titres.";
+    await load(true);
+  } catch (e) {
+    st.busy = false; st.error = e.message;
+    render();
+  }
+}
+async function umHide(it, hidden) {
+  try { await api("api/unmanaged/hide", { path: it.path, hidden: hidden }); }
+  catch (e) { umNotice = "Masquage refusé : " + e.message; }
+  load(true);
+}
+function umPanel(it, st) {
+  if (st.loading) return h("div", { class: "panel" }, h("div", { class: "meta", text: "Recherche du titre…" }));
+  const d = st.data, kids = [];
+  if (st.error) kids.push(h("div", { class: "why", style: { color: "var(--bad)", marginBottom: "6px" }, text: st.error }));
+  const close = h("button", { class: "linkbtn", type: "button", onclick: () => { umLook.delete(it.path); render(); } }, "fermer");
+  if (!d) return h("div", { class: "panel" }, kids, h("button", { class: "linkbtn", type: "button", onclick: () => umLookup(it) }, "réessayer"), " · ", close);
+  kids.push(h("div", { class: "meta", text: d.files.length + " fichier(s) : " + d.files.slice(0, 3)
+    .map((f) => f.name + " (" + size(f.size) + ")").join(", ") + (d.files.length > 3 ? "…" : "") }));
+  if (!d.adoptable) return h("div", { class: "panel" }, kids, h("div", { class: "why", style: { margin: "6px 0" }, text: d.why }), close);
+  const inp = h("input", { type: "search", value: st.term || "", "aria-label": "Rechercher le titre",
+    onkeydown: (e) => { if (e.key === "Enter") umLookup(it, e.target.value.trim()); } });
+  kids.push(h("div", { class: "um-search" }, inp,
+    h("button", { class: "act back", type: "button", onclick: () => umLookup(it, inp.value.trim()) }, icon("search"), h("span", { class: "lbl", text: "chercher" }))));
+  if (!d.matches.length) kids.push(h("div", { class: "meta", text: "Aucun titre trouvé : essaie une autre recherche (" +
+    (it.kind === "movie" ? "ou tmdb:27205" : "ou tvdb:371980") + ")." }));
+  else kids.push(h("div", { class: "matches", role: "radiogroup", "aria-label": "Titre" }, d.matches.map((m) =>
+    h("button", { type: "button", role: "radio", "aria-checked": String(m.id === st.sel),
+      class: "match" + (m.id === st.sel ? " on" : "") + (m.in_library ? " off" : ""), disabled: m.in_library ? "disabled" : null,
+      onclick: () => { st.sel = m.id; render(); } },
+      poster({ poster: m.poster, kind: it.kind === "movie" ? "movie" : "season" }, true),
+      h("div", { style: { minWidth: 0 } }, h("div", { class: "title", text: m.title + (m.year ? " (" + m.year + ")" : "") }),
+        h("div", { class: "meta", text: m.in_library ? "déjà dans " + d.app + (m.library_path ? " (" + m.library_path + ")" : "") : m.overview }))))));
+  const sel = h("select", { "aria-label": "Profil de qualité", onchange: (e) => { st.profile = e.target.value; } },
+    d.profiles.map((p) => h("option", { value: String(p.id), selected: String(p.id) === String(st.profile) ? "selected" : null }, p.name)));
+  kids.push(h("div", { class: "um-go" }, h("label", { class: "meta" }, "Profil ", sel),
+    h("button", { class: "btn", type: "button", disabled: !st.sel || st.busy ? "disabled" : null, onclick: () => umAdopt(it) },
+      st.busy ? "Ajout…" : "Surveiller avec " + d.app), close));
+  kids.push(h("div", { class: "meta", style: { marginTop: "8px" }, text: "Rien n'est téléchargé ni déplacé : " + d.app +
+    " reconnaît le fichier déjà là, puis Délest le vérifie comme les autres (mêmes langues, même qualité, plus léger)." }));
+  return h("div", { class: "panel" }, kids);
+}
+function viewUnmanaged() {
+  const U = data.unmanaged || { items: [], errors: {} };
+  const q = $("q").value.trim().toLowerCase();
+  const ok = (it) => (!kind || (kind === "movie") === (it.kind === "movie")) && (!q || it.name.toLowerCase().includes(q));
+  const shown = U.items.filter((it) => !it.hidden && ok(it)), hidden = U.items.filter((it) => it.hidden && ok(it));
+  const parts = [];
+  if (umNotice) parts.push(h("div", { class: "banner info" }, icon("check"), h("div", { text: umNotice })));
+  for (const [app, err] of Object.entries(U.errors || {}))
+    parts.push(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: app + " : dossiers illisibles (" + err + ")" })));
+  parts.push(h("div", { class: "meta", style: { margin: "0 2px 12px" }, text: "Dossiers que ni Radarr ni Sonarr ne suivent. " +
+    "Rien ne change sans ton choix : « Surveiller » ajoute le titre à son dossier même, un dossier à la fois." }));
+  if (!shown.length) parts.push(empty("check", hidden.length ? "Rien d'autre que les dossiers masqués." : "Tout est suivi par Radarr ou Sonarr."));
+  else parts.push(h("div", { class: "list" }, shown.slice(0, 300).map((it) => {
+    const st = umLook.get(it.path);
+    return h("article", { class: "card item um" }, poster({ kind: it.kind === "movie" ? "movie" : "season" }, true),
+      h("div", { class: "body" },
+        h("div", { class: "head" }, h("div", { class: "title", text: it.name }), kindTag(it.kind === "movie" ? "movie" : "season"),
+          st ? null : h("button", { class: "btn", type: "button", onclick: () => umLookup(it) }, "Surveiller…"),
+          h("button", { class: "act", type: "button", title: "Ne plus montrer ce dossier ici (rien d'autre ne change)",
+            "aria-label": "masquer", onclick: () => umHide(it, true) }, icon("ban"), h("span", { class: "lbl", text: "masquer" }))),
+        h("div", { class: "meta", style: { overflowWrap: "anywhere" }, text: it.app + " · " + it.path }),
+        st ? umPanel(it, st) : null));
+  })));
+  if (hidden.length) {
+    const d = h("details", { class: "card group", style: { marginTop: "12px" },
+      ontoggle: (e) => e.target.open ? openKeys.add("um:hidden") : openKeys.delete("um:hidden") },
+      h("summary", {}, h("span", { text: "Masqués" }), h("span", { class: "n", text: String(hidden.length) }), icon("chev", "chev")),
+      h("ul", { class: "glist" }, hidden.map((it) => h("li", {}, h("span", { class: "title", text: it.name }),
+        h("button", { class: "act back", type: "button", onclick: () => umHide(it, false) }, icon("undo"), h("span", { class: "lbl", text: "afficher" }))))));
+    if (openKeys.has("um:hidden")) d.open = true;
+    parts.push(d);
+  }
+  return h("div", {}, parts);
+}
+
 const TABS = [
   ["checked", "Vérifiés", () => checkedList().length, viewChecked],
   ["queue", "File d'attente", () => data.rows.filter((r) => r.status === "candidate").length, viewQueue],
   ["pending", "En cours", () => data.pending.length, viewPending],
   ["excluded", "Exclus", () => data.rows.filter((r) => r.status !== "candidate").length, viewExcluded],
   ["events", "Journal", () => data.events.length, viewEvents],
+  ["unmanaged", "Non suivis", () => ((data.unmanaged || {}).items || []).filter((i) => !i.hidden).length, viewUnmanaged],
 ];
 
 function stat(k, ic, v, d, extra, cls) {
@@ -829,7 +966,9 @@ applyTheme();
 $("refresh").addEventListener("click", () => load(true));
 $("q").addEventListener("input", render);
 load(false);
-setInterval(() => { if (document.activeElement !== $("rhythm")) load(false); }, 60000);
+const typing = () => document.activeElement && (document.activeElement.id === "rhythm" ||
+  ($("view").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)));
+setInterval(() => { if (!typing()) load(false); }, 60000);
 setInterval(() => { if (data && document.activeElement !== $("rhythm")) renderTop(); }, 15000);
 </script>
 </body>

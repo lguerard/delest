@@ -5,13 +5,87 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Set
 
-from . import common, state
-from .common import env, fmt_size, log
+from . import common, media, state
+from .common import env, fmt_size, log, notify
 from .state import load_slim_state, save_slim_state, _SLIM_LOCK, slim_record
 
 
 def slim_import(hash_: Optional[str], folder: Optional[str] = None) -> bool:
+    """Import forcé d'un remplacement attendu (voir ``slim_import_result``).
+
+    Returns
+    -------
+    bool
+        True une fois traité : importé, ou écarté (langues manquantes).
+    """
+    return bool(slim_import_result(hash_, folder))
+
+
+class SlimUnverifiable(RuntimeError):
+    """Langues du téléchargement invérifiables pour l'instant : il attend."""
+
+
+_slim_unverifiable_told: Dict[str, float] = {}     # une alerte par titre et par jour
+
+
+def slim_check_languages(target, entry: Dict, files: list) -> str:
+    """Ce que les nouveaux fichiers perdent en langues ; vide = rien.
+
+    Les langues exigées sont celles de tous les fichiers actuels (encore en
+    place : l'import ne les a pas remplacés), lues par l'*arr. Sans elles
+    (fichiers pas encore analysés), rien n'est exigé.
+
+    Raises
+    ------
+    SlimUnverifiable
+        Un nouveau fichier ne peut pas être ouvert (dossier des
+        téléchargements non monté dans Délest ?) : réessayé plus tard.
+    """
+    if not media.SLIM_CHECK_LANGUAGES:
+        return ""
+    if entry.get("kind") == "movie":
+        current = common.arr_api(target, "get", "/api/v3/moviefile",
+                                 params={"movieId": entry["id"]}) or []
+    else:
+        current = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
+                                             params={"seriesId": entry["id"]}) or []
+                   if f.get("seasonNumber") == entry.get("season")]
+    needed = media.slim_langs_needed(current)
+    if not (needed["audio"] or needed["subs"]):
+        return ""
+    problems = []
+    for f in files:
+        name = Path(f["path"]).name
+        try:
+            tracks = media.media_tracks(f["path"])
+        except OSError as exc:
+            msg = (f"{name} illisible pour Délest ({exc.strerror or exc}) : le dossier des "
+                   "téléchargements est-il monté dans Délest, au même chemin que dans l'*arr ?")
+            if time.time() - _slim_unverifiable_told.get(entry.get("key"), 0) > 86400:
+                _slim_unverifiable_told[entry.get("key")] = time.time()
+                log(f"slim: {entry.get('label')}: languages not checkable yet, waiting: {msg}")
+                notify("slim", "Allègement : langues invérifiables",
+                       f"{entry.get('label')}\n{msg}\nLe remplacement attend (rien n'est importé).",
+                       ("warning",), 4)
+            raise SlimUnverifiable(msg) from exc
+        except media.UnreadableMedia as exc:
+            problems.append(f"{name} : pistes illisibles ({exc})")
+            continue
+        missing = media.slim_langs_missing(needed, tracks)
+        if missing:
+            problems.append(f"{name} : sans {' ni '.join(missing)}")
+    if not problems:
+        return ""
+    more = f" (et {len(problems) - 1} autre(s) fichier(s))" if len(problems) > 1 else ""
+    return problems[0] + more
+
+
+def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> str:
     """Import forcé d'un remplacement attendu : remplace l'ancien fichier.
+
+    Avant l'import, les pistes du téléchargement sont lues : il doit garder
+    les langues audio et sous-titres de l'ancien fichier, sinon il est
+    écarté (rien n'est importé, la release ne sera plus reprise).
 
     Parameters
     ----------
@@ -24,18 +98,25 @@ def slim_import(hash_: Optional[str], folder: Optional[str] = None) -> bool:
 
     Returns
     -------
-    bool
-        True une fois l'import envoyé. False quand ce n'est pas un
-        remplacement attendu, ou qu'aucun fichier n'y correspond : l'import
-        normal reste possible.
+    str
+        « imported » une fois l'import envoyé ; « rejected » quand le
+        téléchargement perdrait une langue (le hook le dit à flood-sync, qui
+        le supprime au lieu de l'importer normalement). Vide quand ce n'est
+        pas un remplacement attendu, ou qu'aucun fichier n'y correspond :
+        l'import normal reste possible.
+
+    Raises
+    ------
+    SlimUnverifiable
+        Langues invérifiables pour l'instant : toujours attendu.
     """
     if not (state.SLIM_ENABLED and hash_):
-        return False
+        return ""
     h = hash_.upper()
     with _SLIM_LOCK:
         entry = load_slim_state()["pending"].get(h)
     if not entry:
-        return False
+        return ""
     movie = entry.get("kind") == "movie"
     target = common.RADARR if movie else common.SONARR
     # avec un downloadId, l'*arr ignorerait le dossier donné pour celui de
@@ -66,12 +147,29 @@ def slim_import(hash_: Optional[str], folder: Optional[str] = None) -> bool:
         if folder:                    # la file d'attente le dit une fois, elle
             log(f"slim: {entry.get('label')}: no file matched in {folder}, "
                 "left to the normal import")
-        return False
+        return ""
+    lost = slim_check_languages(target, entry, files)
     with _SLIM_LOCK:          # réservé avant l'envoi : hook et file d'attente n'importent qu'une fois
         st = load_slim_state()
         if st["pending"].pop(h, None) is None:
-            return False
+            return ""
+        if lost:
+            now = time.time()
+            st["failed"][entry.get("key")] = now
+            bad = st.setdefault("rejected", {}).setdefault(entry.get("key"), [])
+            if entry.get("title") and entry["title"] not in bad:
+                bad.append(entry["title"])
+                del bad[:-SLIM_REJECTED_KEPT]
         save_slim_state(st)
+    if lost:
+        log(f"slim: {entry.get('label')}: '{entry.get('title')}' rejected, not imported: {lost}")
+        slim_record(entry.get("key"), {"at": time.time(), "result": "rejected",
+                                       "label": entry.get("label"), "reason": lost},
+                    f"écarté après téléchargement, l'ancien fichier reste : {lost}")
+        notify("slim", "Allègement : release écartée",
+               f"{entry.get('label')}\n{entry.get('title')}\n{lost}.\nL'ancien fichier reste ; "
+               f"cette release ne sera plus reprise.", ("feather",))
+        return "rejected"
     try:
         common.arr_api(target, "post", "/api/v3/command",
                        json={"name": "ManualImport", "files": files, "importMode": "Move"})
@@ -87,7 +185,11 @@ def slim_import(hash_: Optional[str], folder: Optional[str] = None) -> bool:
                                    "label": entry.get("label")},
                 f"importé, remplace l'ancien fichier ({fmt_size(entry.get('before'))} -> "
                 f"{fmt_size(entry.get('after'))})")
-    return True
+    return "imported"
+
+
+# Releases écartées gardées par titre (jamais reprises).
+SLIM_REJECTED_KEPT = 20
 
 
 def slim_pending_hashes() -> list:

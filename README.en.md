@@ -39,16 +39,41 @@ import (`ManualImport` command), in one of two ways:
 
   | Request | Response |
   |---|---|
-  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "pending": [hashes]}` |
+  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes]}` |
   | `POST /hook/sync` `{"seedbox_guard": {...}}` (optional) | `{"pending": [hashes]}` |
 
   `imported: false`: not an expected replacement, the normal import follows.
+  `rejected: true` (with `imported: true`): the replacement would lose a
+  language (see below), nothing is imported, the download can be deleted. A
+  503 error: languages cannot be checked yet, the replacement is still
+  expected (hand it over again later).
   `pending`: the expected replacements, so the caller can hold them back
   while Délest does not answer. `seedbox_guard`: the state of the seedbox's
   disk-space guard, shown on the page (after 15 min without news, the page
   says so).
 
 Both ways can run together: a replacement is imported only once.
+
+## Languages
+
+A release name does not tell everything: before importing, Délest **reads the
+tracks of the downloaded file** (Matroska and MP4, no external tool). It must
+keep every audio language and every embedded subtitle language of the current
+file (as read by Radarr/Sonarr; for a season, those all its episodes have).
+Otherwise it is **rejected**: the old file stays, the release is never taken
+again, the title is set aside for 24 h, and the log says what was missing
+("audio fr", "sous-titres en"…).
+
+- Délest must see the download **at the same path** as Radarr/Sonarr (mount
+  `/downloads` read-only). File not found: nothing is imported, one alert a
+  day, the replacement stays expected.
+- An unreadable format (AVI…) is rejected: nothing proves it keeps the
+  languages.
+- `DELEST_LANGUAGES=fr,en` keeps those languages only (a Japanese subtitle in
+  the old file is then no longer required). External subtitles (`.srt`) are
+  left to Bazarr.
+- With the queue, a rejected replacement stays there: remove it in
+  Radarr/Sonarr.
 
 ## The page
 
@@ -57,6 +82,17 @@ release, the queue, replacements in flight, excluded titles, the log, and the
 seedbox state (with the hook). Settings: the pace, and titles excluded by hand
 (a movie, or a whole series from one of its seasons, restorable from
 "Exclus"). The page is in French.
+
+**Unmanaged folders**: the "Non suivis" tab lists the folders in the
+Radarr/Sonarr root folders that neither of them tracks (dropped there by hand,
+for instance). Nothing happens without a choice, one folder at a time:
+"Surveiller…" looks the title up (folder name, or `tmdb:…`/`tvdb:…`), then
+adds it to Radarr or Sonarr **at that very folder**, with the chosen quality
+profile, without searching, downloading or moving anything. The *arr picks up
+the file already there, and Délest then checks it like any other title. A
+folder holding several movies must be split first; "masquer" hides it from
+the list (restorable). Files lying directly in a root folder, outside a
+folder, are not listed.
 
 **No login**: keep the page on the local network, never exposed to the
 Internet without authentication in front of it (Cloudflare Access or
@@ -103,6 +139,7 @@ services:
       - TZ=Europe/Paris
     volumes:
       - ./config/delest:/config
+      - /srv/downloads:/downloads:ro   # same path as in Radarr/Sonarr
     ports:
       - "8098:8098"          # the page, LAN only; 8090 (hook) never published
     restart: unless-stopped
@@ -121,6 +158,8 @@ services:
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |
 | `DELEST_PORT` | `8098` | the page; `0` = no page |
 | `DELEST_HOOK_PORT` | `8090` (image) | the hook; `0` = no hook |
+| `DELEST_CHECK_LANGUAGES` | `true` | read the tracks before importing; `false` = no language check |
+| `DELEST_LANGUAGES` | | languages to keep (`fr,en`); empty = all those of the current file |
 | `DELEST_CONFIG_DIR` | `/config` | state, history, settings, exclusions |
 | `DELEST_LEGACY_DIR` | | state taken over once (flood-sync's former "allègement") |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | ntfy notifications; empty topic = none |

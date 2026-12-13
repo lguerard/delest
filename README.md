@@ -38,16 +38,41 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
 
   | Requête | Réponse |
   |---|---|
-  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "pending": [hashes]}` |
+  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes]}` |
   | `POST /hook/sync` `{"seedbox_guard": {...}}` (facultatif) | `{"pending": [hashes]}` |
 
   `imported: false` : pas un remplacement attendu, l'import normal suit.
+  `rejected: true` (avec `imported: true`) : le remplacement perdrait une
+  langue (voir plus bas), rien n'est importé, le téléchargement peut être
+  supprimé. Une erreur 503 : langues invérifiables pour l'instant, le
+  remplacement reste attendu (à reproposer plus tard).
   `pending` : les remplacements attendus, pour les retenir si Délest ne
   répond plus. `seedbox_guard` : l'état du garde-fou de place de la seedbox,
   affiché dans la page (sans nouvelles depuis 15 min, elle le dit).
 
 Les deux voies peuvent tourner ensemble : un remplacement n'est importé
 qu'une fois.
+
+## Langues
+
+Le nom d'une release ne dit pas tout : avant d'importer, Délest **lit les
+pistes du fichier téléchargé** (Matroska et MP4, sans outil externe). Il doit
+garder toutes les langues audio et toutes les langues de sous-titres intégrés
+de l'actuel (lues par Radarr/Sonarr ; pour une saison, celles que tous ses
+épisodes ont). Sinon il est **écarté** : l'ancien fichier reste, la release
+n'est plus jamais reprise, le titre est mis de côté 24 h, et le journal dit
+ce qui manquait (« audio fr », « sous-titres en »…).
+
+- Délest doit voir le téléchargement **au même chemin** que Radarr/Sonarr
+  (monter `/downloads` en lecture seule). Fichier introuvable : rien n'est
+  importé, une alerte par jour, le remplacement reste attendu.
+- Un format illisible (AVI…) est écarté : rien ne prouve qu'il garde les
+  langues.
+- `DELEST_LANGUAGES=fr,en` ne garde que ces langues-là (un sous-titre
+  japonais de l'ancien fichier n'est alors plus exigé). Les sous-titres
+  externes (`.srt`) restent à Bazarr.
+- Avec la file d'attente, un remplacement écarté y reste : à retirer dans
+  Radarr/Sonarr.
 
 ## La page
 
@@ -56,6 +81,17 @@ release par release, file d'attente, remplacements en cours, exclus,
 journal, état de la seedbox (avec le hook). Réglages : le rythme, et les
 titres exclus à la main (un film, ou une série entière depuis l'une de ses
 saisons, rétablissables dans « Exclus »).
+
+**Dossiers non suivis** : l'onglet « Non suivis » liste les dossiers des
+dossiers racines de Radarr/Sonarr qu'aucun des deux ne suit (déposés à la
+main, par exemple). Rien ne se passe sans un choix, dossier par dossier :
+« Surveiller… » cherche le titre (nom du dossier, ou `tmdb:…`/`tvdb:…`),
+puis l'ajoute à Radarr ou Sonarr **à ce dossier même**, avec le profil de
+qualité choisi, sans recherche, téléchargement ni déplacement. L'*arr
+reconnaît le fichier déjà là, et Délest le vérifie ensuite comme les autres.
+Un dossier qui contient plusieurs films est à séparer d'abord ; « masquer »
+le retire de la liste (rétablissable). Les fichiers posés directement à la
+racine, hors d'un dossier, n'y figurent pas.
 
 **Pas de connexion** : la page reste sur le réseau local, jamais exposée sur
 Internet sans une authentification devant (Cloudflare Access ou
@@ -104,6 +140,7 @@ services:
       - TZ=Europe/Paris
     volumes:
       - ./config/delest:/config
+      - /srv/downloads:/downloads:ro   # même chemin que dans Radarr/Sonarr
     ports:
       - "8098:8098"          # la page, LAN ; 8090 (hook) jamais publié
     restart: unless-stopped
@@ -122,6 +159,8 @@ services:
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
 | `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
 | `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |
+| `DELEST_CHECK_LANGUAGES` | `true` | lire les pistes avant d'importer ; `false` = ne pas vérifier les langues |
+| `DELEST_LANGUAGES` | | langues à garder (`fr,en`) ; vide = toutes celles de l'actuel |
 | `DELEST_CONFIG_DIR` | `/config` | état, historique, réglages, exclus |
 | `DELEST_LEGACY_DIR` | | état à reprendre une fois (celui de l'allègement de flood-sync) |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | notifications ntfy ; sujet vide = aucune |

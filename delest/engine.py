@@ -15,7 +15,7 @@ from .state import (
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
 from .rules import (
-    slim_content, slim_explain, slim_floors, slim_movie_candidates, slim_pick,
+    slim_content, slim_explain, slim_floors, slim_mark_rejected, slim_movie_candidates, slim_pick,
     _slim_poster, slim_season_candidates, slim_why_not,
 )
 
@@ -141,6 +141,7 @@ def slim_tick(now: Optional[float] = None) -> None:
                 files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": m["id"]}) or []
                 releases = common.arr_api(target, "get", "/api/v3/release", params={"movieId": m["id"]},
                                           timeout=300) or []
+                releases = slim_mark_rejected(releases, st.get("rejected", {}).get(key))
                 runtime = m.get("runtime") or None
                 pick, entry = (slim_pick(releases, files, content=content, runtime=runtime),
                                {"id": m["id"]})
@@ -152,6 +153,7 @@ def slim_tick(now: Optional[float] = None) -> None:
                 releases = common.arr_api(target, "get", "/api/v3/release",
                                           params={"seriesId": s["id"], "seasonNumber": n},
                                           timeout=300) or []
+                releases = slim_mark_rejected(releases, st.get("rejected", {}).get(key))
                 pick, entry = (slim_pick(releases, files, season=n, content=content),
                                {"id": s["id"], "season": n})
         except Exception as exc:          # indexeurs trop lents, *arr injoignable

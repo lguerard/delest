@@ -538,9 +538,9 @@ def selftest() -> None:
             assert hpost("/hook/sync", {}) == (200, {"pending": ["AAAA1111"]})   # sans garde-fou
             assert guard_feed_snapshot()["waiting"] == ["Dune"]
             assert hpost("/hook/import", {"hash": "aaaa1111", "path": "/downloads/Lourd"}) == \
-                (200, {"imported": True, "pending": []})
+                (200, {"imported": True, "rejected": False, "pending": []})
             assert hpost("/hook/import", {"hash": "eeee5555", "path": "/downloads/X"}) == \
-                (200, {"imported": False, "pending": []})
+                (200, {"imported": False, "rejected": False, "pending": []})
             for route, bad in (("/hook/import", {"hash": "a/b", "path": "/x"}),
                                ("/hook/import", {"hash": "aaaa1111", "path": "relative"}),
                                ("/hook/import", {"hash": "aaaa1111"}),
@@ -587,5 +587,293 @@ def selftest() -> None:
         (legacy / "slim_settings.json").write_text('{"interval_min": 15}')
         assert migrate_legacy(legacy, dest) == []                  # déjà repris : jamais écrasé
         assert json.loads((dest / "slim_state.json").read_text()) == {"checked": {}}
+
+    # --- langues : pistes lues sans ffmpeg, vérifiées avant l'import
+    from . import media
+    from .media import (lang_code, lang_set, langs_text, media_tracks, slim_langs_missing,
+                        slim_langs_needed, UnreadableMedia)
+    from .importer import SlimUnverifiable, slim_import_result
+    from .rules import slim_mark_rejected, SLIM_REJECTED_REASON
+    assert [lang_code(x) for x in ("fre", "fra", "fr-CA", "French", "Français", "und", "", None,
+                                   "xyz", "Klingonese")] == ["fr", "fr", "fr", "fr", "fr", None,
+                                                             None, None, "xyz", None]
+    assert lang_set("eng/fre/fre") == {"en", "fr"} == lang_set("English / French")
+    assert lang_set(["ger", "deu", "und"]) == {"de"}
+    mi = lambda a, s: {"mediaInfo": {"audioLanguages": a, "subtitles": s}}
+    need = slim_langs_needed([mi("fre/eng", "fre/eng/spa"), mi("fre", "eng/fre"), {"size": 1}])
+    assert need == {"audio": {"fr"}, "subs": {"en", "fr"}}       # ce que TOUS les fichiers ont
+    assert slim_langs_needed([{"size": 1}]) == {"audio": set(), "subs": set()}
+    assert slim_langs_missing(need, {"audio": {"fr", "en"}, "subs": {"fr"}}) == ["sous-titres en"]
+    assert slim_langs_missing(need, {"audio": {"en"}, "subs": set()}) == ["audio fr", "sous-titres en, fr"]
+    assert slim_langs_missing(need, {"audio": {"fr"}, "subs": {"fr", "en", "de"}}) == []
+    assert langs_text(need) == "audio fr · sous-titres en, fr"
+    saved_langs = media.SLIM_LANGUAGES
+    try:
+        media.SLIM_LANGUAGES = {"fr"}                               # DELEST_LANGUAGES=fr
+        assert slim_langs_needed([mi("fre/eng", "eng/fre")]) == {"audio": {"fr"}, "subs": {"fr"}}
+    finally:
+        media.SLIM_LANGUAGES = saved_langs
+
+    def ebml(eid: int, payload: bytes, unknown=False) -> bytes:
+        idb = eid.to_bytes((eid.bit_length() + 7) // 8, "big")
+        size = b"\x01\xff\xff\xff\xff\xff\xff\xff" if unknown else \
+            (0x01 << 56 | len(payload)).to_bytes(8, "big")
+        return idb + size + payload
+
+    def track(kind, lang=None, ietf=None):
+        body = ebml(0x83, bytes([kind]))
+        body += ebml(0x22B59C, lang.encode()) if lang else b""
+        body += ebml(0x22B59D, ietf.encode()) if ietf else b""
+        return ebml(0xAE, body)
+    head = ebml(0x1A45DFA3, ebml(0x4282, b"matroska"))
+    tracks = ebml(0x1654AE6B, track(1, "und") + track(2, "fre") + track(2) + track(17, "fre")
+                  + track(17, "eng", "fr-CA"))
+    cluster = ebml(0x1F43B675, b"\0" * 64)
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "a.mkv").write_bytes(head + ebml(0x18538067, ebml(0x1549A966, b"") + tracks + cluster))
+        want = {"audio": {"fr", "en"}, "subs": {"fr"}}              # sans langue : « eng »
+        assert media_tracks(str(t / "a.mkv")) == want
+        # index d'abord, pistes après les données : retrouvées par l'index
+        def seekhead(pos):
+            return ebml(0x114D9B74, ebml(0x4DBB, ebml(0x53AB, bytes.fromhex("1654AE6B"))
+                                         + ebml(0x53AC, pos.to_bytes(4, "big"))))
+        seek = seekhead(len(seekhead(0)) + len(cluster))
+        (t / "b.mkv").write_bytes(head + ebml(0x18538067, seek + cluster + tracks, unknown=True))
+        assert media_tracks(str(t / "b.mkv")) == want
+
+        def box(kind: bytes, payload: bytes) -> bytes:
+            return (8 + len(payload)).to_bytes(4, "big") + kind + payload
+
+        def mtrak(lang: str, handler: bytes) -> bytes:
+            packed = sum((ord(c) - 0x60) << s for c, s in zip(lang, (10, 5, 0)))
+            mdhd = b"\0" * 20 + packed.to_bytes(2, "big") + b"\0\0"
+            hdlr = b"\0" * 8 + handler + b"\0" * 12
+            return box(b"trak", box(b"mdia", box(b"mdhd", mdhd) + box(b"hdlr", hdlr)))
+        moov = box(b"moov", mtrak("und", b"vide") + mtrak("fre", b"soun") + mtrak("eng", b"sbtl"))
+        (t / "c.mp4").write_bytes(box(b"ftyp", b"isom" + b"\0" * 4) + box(b"mdat", b"\0" * 99) + moov)
+        assert media_tracks(str(t / "c.mp4")) == {"audio": {"fr"}, "subs": {"en"}}
+        (t / "d.avi").write_bytes(b"RIFF" + b"\0" * 40)
+        (t / "e.mkv").write_bytes(head[:6])
+        for bad in ("d.avi", "e.mkv"):
+            try:
+                media_tracks(str(t / bad))
+                raise AssertionError(bad)
+            except UnreadableMedia:
+                pass
+        try:
+            media_tracks(str(t / "absent.mkv"))
+            raise AssertionError("absent")
+        except OSError:
+            pass
+
+        # import : sans les sous-titres anglais de l'ancien fichier -> écarté
+        lang_saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
+                      common.arr_api)
+        sent = []
+        new_file = {"path": str(t / "a.mkv")}
+
+        def lang_arr(target, method, path, **kw):
+            sent.append((method, path))
+            if path == "/api/v3/moviefile":
+                return [mi("fre/eng", "fre/eng")]
+            if path == "/api/v3/manualimport":
+                return [{**new_file, "movie": {"id": 1}, "size": 8 * G}]
+            return None
+        entry = {"key": "movie:1", "kind": "movie", "label": "Lourd (2020)", "id": 1, "since": 1,
+                 "before": 20 * G, "after": 8 * G, "title": "Lourd.2020.MULTi.2160p-LITE"}
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, t / "slim.json"
+            common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "", ""), lang_arr
+            save_slim_state({"checked": {}, "pending": {"ABCD1234": dict(entry)}, "next": "movie", "failed": {}})
+            assert slim_import_result("abcd1234", "/downloads/Lourd") == "rejected"
+            assert ("post", "/api/v3/command") not in sent               # rien d'importé
+            st = load_slim_state()
+            assert st["pending"] == {} and "movie:1" in st["failed"]
+            assert st["rejected"] == {"movie:1": ["Lourd.2020.MULTi.2160p-LITE"]}
+            ttl = load_slim_history()["titles"]["movie:1"]
+            assert ttl["result"] == "rejected" and "sous-titres en" in ttl["reason"]
+            assert slim_import_result("abcd1234", "/downloads/Lourd") == ""    # plus attendu
+            # la release n'est plus reprise : refusée d'office à la recherche suivante
+            rels = slim_mark_rejected([{"title": "Lourd.2020.MULTi.2160p-LITE", "approved": True},
+                                       {"title": "autre", "approved": True}], st["rejected"]["movie:1"])
+            assert rels[0]["rejections"] == [SLIM_REJECTED_REASON] and not rels[0]["approved"]
+            assert rels[1] == {"title": "autre", "approved": True}
+            # fichier qui a tout : importé
+            sent.clear()
+            new_file["path"] = str(t / "ok.mkv")
+            (t / "ok.mkv").write_bytes(head + ebml(0x18538067, ebml(0x1654AE6B, track(2, "fre")
+                                       + track(2, "eng") + track(17, "fre") + track(17, "eng"))))
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+            assert slim_import_result("abcd1234", "/downloads/Lourd") == "imported"
+            assert ("post", "/api/v3/command") in sent
+            # fichier introuvable (téléchargements non montés) : attend, rien de perdu
+            new_file["path"] = str(t / "absent.mkv")
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+            try:
+                slim_import_result("abcd1234", "/downloads/Lourd")
+                raise AssertionError("invérifiable")
+            except SlimUnverifiable:
+                pass
+            assert slim_pending_hashes() == ["ABCD1234"]
+            # ancien fichier pas encore analysé : rien d'exigé, rien à lire
+            common.arr_api = lambda target, method, path, **kw: (
+                [{"size": 1}] if path == "/api/v3/moviefile" else lang_arr(target, method, path, **kw))
+            assert slim_import_result("abcd1234", "/downloads/Lourd") == "imported"
+            # le hook : écarté -> « rejected » (flood-sync le supprime), invérifiable -> 503
+            import urllib.request
+            hook = hook_server(0)
+            threading.Thread(target=hook.serve_forever, daemon=True).start()
+
+            def hook_post(body):
+                req = urllib.request.Request(f"http://127.0.0.1:{hook.server_address[1]}/hook/import",
+                                             data=json.dumps(body).encode(), method="POST",
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+            common.arr_api = lang_arr
+            new_file["path"] = str(t / "a.mkv")
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+            got = hook_post({"hash": "abcd1234", "path": "/downloads/Lourd"})
+            assert got == (200, {"imported": True, "rejected": True, "pending": []}), got
+            new_file["path"] = str(t / "absent.mkv")
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+            code, body = hook_post({"hash": "abcd1234", "path": "/downloads/Lourd"})
+            assert code == 503 and "monté" in body["error"] and slim_pending_hashes() == ["ABCD1234"]
+            hook.shutdown()
+            hook.server_close()
+        finally:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = lang_saved
+
+    # --- dossiers non suivis : listés, rattachés un par un sur demande
+    from . import unmanaged as um
+    assert um.clean_folder_name("[YTS] Inception (2010) [1080p]") == ("Inception", 2010)
+    assert um.clean_folder_name("1917.2019.2160p") == ("1917", 2019)
+    assert um.clean_folder_name("Severance.S02.MULTi.2160p") == ("Severance", None)
+    assert um.clean_folder_name("Harry Potter Integrale 8 Films") == ("Harry Potter", None)
+    um_saved = (state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api)
+    posted = []
+
+    class Refused(Exception):
+        def __init__(self):
+            super().__init__("400 Client Error")
+            self.response = type("R", (), {"status_code": 400,
+                                           "json": lambda self: [{"errorMessage": "Path is already configured"}]})()
+
+    def um_arr(target, method, path, **kw):
+        p = kw.get("params") or {}
+        if path == "/api/v3/rootfolder" and target[0] == "Radarr":
+            return [{"path": "/media/MOVIES", "unmappedFolders": [
+                {"name": "Inception (2010)", "path": "/media/MOVIES/Inception (2010)"},
+                {"name": "Harry Potter Integrale 8 Films", "path": "/media/MOVIES/Harry Potter Integrale 8 Films"},
+                {"name": ".@__thumb", "path": "/media/MOVIES/.@__thumb"}]}]
+        if path == "/api/v3/rootfolder":
+            return [{"path": "/media/SHOWS", "unmappedFolders": [
+                {"name": "Severance", "path": "/media/SHOWS/Severance"}]}]
+        if path == "/api/v3/manualimport":
+            n = 8 if "Potter" in p["folder"] else 1
+            return [{"path": f"{p['folder']}/f{i}.mkv", "relativePath": f"f{i}.mkv", "size": 9 * G}
+                    for i in range(n)] + [{"path": f"{p['folder']}/sample.mkv", "size": 1}]
+        if path == "/api/v3/movie/lookup":
+            return [{"tmdbId": 27205, "title": "Inception", "year": 2010, "remotePoster": "https://p/i.jpg"},
+                    {"tmdbId": 99, "title": "Inception 2", "year": 2030, "id": 4, "path": "/media/MOVIES/I2"}]
+        if path == "/api/v3/movie/lookup/tmdb":
+            return {"tmdbId": p["tmdbId"], "title": "Inception", "year": 2010,
+                    **({"id": 4, "path": "/x"} if p["tmdbId"] == 99 else {})}
+        if path in ("/api/v3/movie", "/api/v3/series") and method == "get":
+            return [{"qualityProfileId": 7}, {"qualityProfileId": 7}, {"qualityProfileId": 1}]
+        if path == "/api/v3/qualityprofile":
+            return [{"id": 1, "name": "HD"}, {"id": 7, "name": "UHD MULTi"}]
+        if path == "/api/v3/series/lookup":
+            return [{"tvdbId": 371980, "title": "Severance", "year": 2022}]
+        if path == "/api/v3/languageprofile":
+            raise OSError("404")                        # Sonarr v4
+        if method == "post":
+            if kw["json"].get("path") == "/media/SHOWS/Severance" and posted and posted[-1][0] == "again":
+                raise Refused()
+            posted.append((path, kw["json"]))
+            return {"id": 42, "title": kw["json"]["title"], "year": kw["json"].get("year")}
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim.json"
+            common.RADARR, common.SONARR = ("Radarr", "http://r", "k"), ("Sonarr", "http://s", "k")
+            common.arr_api = um_arr
+            o = um.unmanaged_overview()
+            assert [(i["kind"], i["name"], i["hidden"]) for i in o["items"]] == [
+                ("movie", "Harry Potter Integrale 8 Films", False), ("movie", "Inception (2010)", False),
+                ("series", "Severance", False)] and o["errors"] == {}        # pas les restes de NAS
+            assert um.unmanaged_hide("/media/MOVIES/Inception (2010)", True) is True
+            assert um.unmanaged_hide("/media/MOVIES/Inception (2010)", True) is False
+            assert [i["hidden"] for i in um.unmanaged_overview()["items"]] == [False, True, False]
+            assert um.unmanaged_hide("/media/MOVIES/Inception (2010)", False) is True
+            for bad in (lambda: um.unmanaged_lookup("movie", "/etc"),               # pas un dossier listé
+                        lambda: um.unmanaged_lookup("music", "/media/MOVIES/Inception (2010)"),
+                        lambda: um.unmanaged_hide("relatif", True),
+                        lambda: um.unmanaged_adopt("movie", "/media/MOVIES/Inception (2010)", "27205", 7),
+                        lambda: um.unmanaged_adopt("movie", "/media/MOVIES/Inception (2010)", 27205, 3),
+                        lambda: um.unmanaged_adopt("movie", "/media/MOVIES/Inception (2010)", 99, 7),
+                        lambda: um.unmanaged_adopt("movie", "/media/MOVIES/Harry Potter Integrale 8 Films", 1, 7)):
+                try:
+                    bad()
+                    raise AssertionError("refus attendu")
+                except ValueError:
+                    pass
+            assert posted == []                                       # aucun refus n'a rien ajouté
+            look = um.unmanaged_lookup("movie", "/media/MOVIES/Inception (2010)")
+            assert look["adoptable"] and look["query"] == "Inception 2010" and look["profile"] == 7
+            assert [f["name"] for f in look["files"]] == ["f0.mkv"]           # pas l'échantillon
+            assert [(m["id"], m["in_library"]) for m in look["matches"]] == [(27205, False), (99, True)]
+            hp = um.unmanaged_lookup("movie", "/media/MOVIES/Harry Potter Integrale 8 Films")
+            assert not hp["adoptable"] and "8 fichiers" in hp["why"]
+            assert um.unmanaged_lookup("series", "/media/SHOWS/Severance", "tvdb:371980")["query"] == "tvdb:371980"
+            res = um.unmanaged_adopt("movie", "/media/MOVIES/Inception (2010)", 27205, 7)
+            path, body = posted[-1]
+            assert path == "/api/v3/movie" and res["label"] == "Inception (2010)"
+            assert body["path"] == "/media/MOVIES/Inception (2010)" and body["rootFolderPath"] == "/media/MOVIES"
+            assert body["monitored"] and body["qualityProfileId"] == 7 and "id" not in body
+            assert body["addOptions"] == {"searchForMovie": False, "monitor": "movieOnly"}
+            um.unmanaged_adopt("series", "/media/SHOWS/Severance", 371980, 1)
+            path, body = posted[-1]
+            assert path == "/api/v3/series" and body["path"] == "/media/SHOWS/Severance"
+            assert body["addOptions"]["monitor"] == "existing" and not body["addOptions"]["searchForMissingEpisodes"]
+            assert "languageProfileId" not in body
+            ev = load_slim_history()["events"]
+            assert [e["result"] for e in ev[:2]] == ["adopted", "adopted"] and ev[0]["label"] == "Severance"
+            posted.append(("again", {}))
+            try:
+                um.unmanaged_adopt("series", "/media/SHOWS/Severance", 371980, 1)
+                raise AssertionError("refus de Sonarr attendu")
+            except ValueError as exc:
+                assert "Sonarr refuse : Path is already configured" in str(exc)
+            # par la page : mêmes protections que les autres réglages
+            import urllib.request
+            ui = slim_ui_server(0)
+            threading.Thread(target=ui.serve_forever, daemon=True).start()
+
+            def upost(route, body, origin=None):
+                hdrs = {"Content-Type": "application/json", **({"Origin": origin} if origin else {})}
+                req = urllib.request.Request(f"http://127.0.0.1:{ui.server_address[1]}{route}",
+                                             data=json.dumps(body).encode(), method="POST", headers=hdrs)
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+            code, look = upost("/api/unmanaged/lookup", {"kind": "movie", "path": "/media/MOVIES/Inception (2010)"})
+            assert code == 200 and look["matches"][0]["title"] == "Inception"
+            assert upost("/api/unmanaged/lookup", {"kind": "movie", "path": "/etc"})[0] == 400
+            assert upost("/api/unmanaged/hide", {"path": "/media/SHOWS/Severance", "hidden": True}) == \
+                (200, {"changed": True})
+            assert upost("/api/unmanaged/adopt", {"kind": "movie", "path": "/media/MOVIES/Inception (2010)",
+                                                  "id": 27205, "profile": 7},
+                         origin="http://evil.example")[0] == 403
+            ui.shutdown()
+            ui.server_close()
+        finally:
+            state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = um_saved
 
     print("selftest OK")

@@ -4,6 +4,7 @@ import re
 from typing import Dict, Optional, Set, Tuple
 
 from .common import fmt_size
+from .media import slim_langs_needed
 from .state import (
     SLIM_CONTENT_CFS, SLIM_CONTENT_LABELS, SLIM_CONTENT_MIN_SCORE,
     SLIM_FAILED_RETRY_HOURS, SLIM_RATIO, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK,
@@ -62,7 +63,7 @@ def _slim_state_status(key: str, st: Dict, now: float) -> Optional[Tuple[str, st
     if any(p.get("key") == key for p in st["pending"].values()):
         return "pending", "remplacement en cours"
     if key in st.get("failed", {}) and now - st["failed"][key] < SLIM_FAILED_RETRY_HOURS * 3600:
-        return "failed", "recherche en échec, mis de côté 24 h"
+        return "failed", "mis de côté 24 h (recherche en échec ou release écartée)"
     if key in st["checked"] and now - st["checked"][key] < SLIM_RECHECK_DAYS * 86400:
         return "checked", f"vérifié, revu après {SLIM_RECHECK_DAYS:g} jours"
     return None
@@ -350,7 +351,9 @@ def slim_explain(releases: list, files: list, season: Optional[int] = None,
     combien se sont arrêtées à chaque étape.
     """
     ctx = _slim_context(releases, files, season, content, runtime)
+    langs = slim_langs_needed(files)
     out: Dict = {"seen": len(releases), "stages": {}, "closest": [],
+                 "langs": {k: sorted(v) for k, v in langs.items()},
                  "size": ctx["size_now"] if ctx else 0, "score": ctx["score_now"] if ctx else 0,
                  "keep": sorted(SLIM_CONTENT_LABELS.get(c, c) for c in ctx["keep"]) if ctx else [],
                  "cut": sorted(ctx["cut"]) if ctx else [],
@@ -370,6 +373,16 @@ def slim_explain(releases: list, files: list, season: Optional[int] = None,
             "formats": sorted(_cf_names(r)), "stage": stage, "step": SLIM_STAGES[stage],
             "why": why})
     return out
+
+
+SLIM_REJECTED_REASON = "écartée après téléchargement (langues manquantes)"
+
+
+def slim_mark_rejected(releases: list, titles) -> list:
+    """Pure : les releases déjà écartées après téléchargement, refusées d'office."""
+    titles = set(titles or ())
+    return [{**r, "approved": False, "rejections": [SLIM_REJECTED_REASON]}
+            if r.get("title") in titles else r for r in releases]
 
 
 def slim_pick(releases: list, files: list, season: Optional[int] = None,
