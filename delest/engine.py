@@ -4,9 +4,9 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
-from . import common, state
+from . import common, media, state
 from .common import fmt_size, log, notify
 from .state import (
     load_slim_state, save_slim_state, _slim_alerts, SLIM_FAILED_RETRY_HOURS,
@@ -38,6 +38,63 @@ def _slim_grab(target, release: Dict) -> Optional[str]:
             if rec.get("sourceTitle") == release.get("title") and rec.get("downloadId"):
                 return rec["downloadId"].upper()
     return None
+
+
+def _slim_title_releases(target, kind: str, item: Dict, season: Optional[int]):
+    """Fichiers actuels et releases d'un titre (recherche d'indexeurs : jusqu'à 5 min).
+
+    Returns
+    -------
+    tuple
+        (fichiers, releases, contenu exigé, durée du film ou None, entrée
+        ``{"id"}`` ou ``{"id", "season"}``).
+    """
+    try:
+        pid = item.get("qualityProfileId")
+        profile = common.arr_api(target, "get", f"/api/v3/qualityprofile/{pid}") if pid else None
+    except Exception as exc:          # illisible : tout le contenu est exigé
+        log(f"slim: quality profile unreadable ({exc}), keeping all content")
+        profile = None
+    content = slim_content(profile)
+    if kind == "movie":
+        files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": item["id"]}) or []
+        releases = common.arr_api(target, "get", "/api/v3/release", params={"movieId": item["id"]},
+                                  timeout=300) or []
+        return files, releases, content, item.get("runtime") or None, {"id": item["id"]}
+    files = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
+                                       params={"seriesId": item["id"]}) or []
+             if f.get("seasonNumber") == season]
+    releases = common.arr_api(target, "get", "/api/v3/release",
+                              params={"seriesId": item["id"], "seasonNumber": season},
+                              timeout=300) or []
+    return files, releases, content, None, {"id": item["id"], "season": season}
+
+
+def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float,
+               by_hand: bool = False) -> Optional[Tuple[str, Dict]]:
+    """Grabber ``pick`` pour le titre ``key`` : journal, historique, notification.
+
+    Returns
+    -------
+    tuple or None
+        (hash, entrée attendue) à ranger dans ``pending`` ; None si le hash
+        reste inconnu (l'import normal s'en chargera, ou rien).
+    """
+    label, before = meta["label"], meta.get("before") or 0
+    how = " (choisie à la main)" if by_hand else ""
+    h = _slim_grab(target, pick)
+    log(f"slim: {label}: {fmt_size(before)} -> {fmt_size(pick['size'])} "
+        f"with '{pick.get('title')}' (score {pick.get('customFormatScore')}){how}, "
+        f"hash {h or 'unknown'}")
+    slim_record(key, {**meta, "result": "grabbed", "reason": "", "after": pick["size"],
+                      "release": pick.get("title"), "by_hand": by_hand},
+                f"{fmt_size(before)} -> {fmt_size(pick['size'])} : {pick.get('title')}{how}")
+    notify("slim", "Allègement", f"{label}\n{fmt_size(before)} → {fmt_size(pick['size'])}\n"
+           f"{pick.get('title')}{how}", ("feather",))
+    if not h:
+        return None
+    return h, {**entry, "key": key, "kind": meta["kind"], "label": label, "since": now,
+               "before": before, "after": pick["size"], "title": pick.get("title")}
 
 
 def slim_sonarr_v5(target) -> bool:
@@ -128,34 +185,10 @@ def slim_tick(now: Optional[float] = None) -> None:
         meta = {"at": now, "kind": kind, "label": label, "id": item.get("id"),
                 "slug": item.get("titleSlug"), "poster": _slim_poster(item)}
         try:
-            try:
-                pid = item.get("qualityProfileId")
-                profile = common.arr_api(target, "get", f"/api/v3/qualityprofile/{pid}") if pid else None
-            except Exception as exc:          # illisible : tout le contenu est exigé
-                log(f"slim: quality profile unreadable ({exc}), keeping all content")
-                profile = None
-            content = slim_content(profile)
-            runtime = None
-            if kind == "movie":
-                key, m = cands[0]
-                files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": m["id"]}) or []
-                releases = common.arr_api(target, "get", "/api/v3/release", params={"movieId": m["id"]},
-                                          timeout=300) or []
-                releases = slim_mark_rejected(releases, st.get("rejected", {}).get(key))
-                runtime = m.get("runtime") or None
-                pick, entry = (slim_pick(releases, files, content=content, runtime=runtime),
-                               {"id": m["id"]})
-            else:
-                key, s, n = cands[0]
-                files = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
-                                                   params={"seriesId": s["id"]}) or []
-                         if f.get("seasonNumber") == n]
-                releases = common.arr_api(target, "get", "/api/v3/release",
-                                          params={"seriesId": s["id"], "seasonNumber": n},
-                                          timeout=300) or []
-                releases = slim_mark_rejected(releases, st.get("rejected", {}).get(key))
-                pick, entry = (slim_pick(releases, files, season=n, content=content),
-                               {"id": s["id"], "season": n})
+            files, releases, content, runtime, entry = _slim_title_releases(
+                target, kind, item, None if kind == "movie" else cands[0][2])
+            releases = slim_mark_rejected(releases, st.get("rejected", {}).get(key))
+            pick = slim_pick(releases, files, entry.get("season"), content, runtime)
         except Exception as exc:          # indexeurs trop lents, *arr injoignable
             found["failed"] = key
             log(f"slim: {key}: search failed ({exc}), set aside for "
@@ -184,19 +217,9 @@ def slim_tick(now: Optional[float] = None) -> None:
                    f"{label} ({fmt_size(before)})\n{len(releases)} release(s) vues : {why}.\n"
                    f"Revu dans {SLIM_RECHECK_DAYS:g} jours.", ("feather",), 2)
             break
-        h = _slim_grab(target, pick)
-        log(f"slim: {label}: {fmt_size(before)} -> {fmt_size(pick['size'])} "
-            f"with '{pick.get('title')}' (score {pick.get('customFormatScore')}), "
-            f"hash {h or 'unknown'}")
-        slim_record(key, {**meta, "result": "grabbed", "reason": "", "after": pick["size"],
-                          "release": pick.get("title")},
-                    f"{fmt_size(before)} -> {fmt_size(pick['size'])} : {pick.get('title')}")
-        if h:
-            entry.update({"key": key, "kind": kind, "label": label, "since": now,
-                          "before": before, "after": pick["size"], "title": pick.get("title")})
-            found["pending"] = (h, entry)
-        notify("slim", "Allègement", f"{label}\n{fmt_size(before)} → {fmt_size(pick['size'])}\n"
-               f"{pick.get('title')}", ("feather",))
+        took = _slim_take(target, key, meta, entry, pick, now)
+        if took:
+            found["pending"] = took
         break
     with _SLIM_LOCK:                      # relu : l'import a pu le modifier entre-temps
         st = load_slim_state()
@@ -237,16 +260,51 @@ def _slim_settings_file() -> Path:
     return state.SLIM_STATE_FILE.with_name("slim_settings.json")
 
 
-def slim_settings_load() -> None:
-    """Appliquer le rythme choisi dans Délest (il prime sur le .env)."""
+def _slim_settings_read() -> Dict:
+    """Les réglages choisis dans Délest ({} : ceux du .env)."""
     try:
-        minutes = json.loads(_slim_settings_file().read_text()).get("interval_min")
-        state.SLIM_INTERVAL = _slim_check_minutes(minutes) * 60 if minutes is not None else SLIM_INTERVAL_ENV
+        data = json.loads(_slim_settings_file().read_text())
+        return data if isinstance(data, dict) else {}
     except FileNotFoundError:
-        state.SLIM_INTERVAL = SLIM_INTERVAL_ENV
+        return {}
+
+
+def _slim_settings_write(**changes) -> None:
+    """Changer des réglages choisis dans Délest ; None = revenir au .env."""
+    try:
+        data = _slim_settings_read()
+    except Exception:                    # fichier abîmé : on repart de zéro
+        data = {}
+    data.update(changes)
+    data = {k: v for k, v in data.items() if v is not None}
+    path = _slim_settings_file()
+    if not data:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+
+
+def slim_settings_load() -> None:
+    """Appliquer les réglages choisis dans Délest (ils priment sur le .env)."""
+    state.SLIM_INTERVAL, media.SLIM_SUBTITLES = SLIM_INTERVAL_ENV, media.SLIM_SUBTITLES_ENV
+    try:
+        data = _slim_settings_read()
     except Exception as exc:
-        log(f"slim: settings unreadable ({exc}), using the .env interval")
-        state.SLIM_INTERVAL = SLIM_INTERVAL_ENV
+        log(f"slim: settings unreadable ({exc}), using the .env values")
+        return
+    try:
+        if data.get("interval_min") is not None:
+            state.SLIM_INTERVAL = _slim_check_minutes(data["interval_min"]) * 60
+    except Exception as exc:
+        log(f"slim: interval setting unreadable ({exc}), using the .env interval")
+    try:
+        if data.get("subtitle_languages") is not None:
+            media.SLIM_SUBTITLES = media.subtitle_spec(data["subtitle_languages"])
+    except Exception as exc:
+        log(f"slim: subtitle setting unreadable ({exc}), using the .env value")
 
 
 def _slim_check_minutes(minutes) -> float:
@@ -261,16 +319,12 @@ def _slim_check_minutes(minutes) -> float:
 
 def slim_set_interval(minutes: Optional[float]) -> None:
     """Rythme choisi dans Délest ; None = revenir à la valeur du .env."""
-    path = _slim_settings_file()
     if minutes is None:
-        path.unlink(missing_ok=True)
+        _slim_settings_write(interval_min=None)
         state.SLIM_INTERVAL = SLIM_INTERVAL_ENV
     else:
         minutes = _slim_check_minutes(minutes)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"interval_min": minutes}))
-        tmp.replace(path)
+        _slim_settings_write(interval_min=minutes)
         state.SLIM_INTERVAL = minutes * 60
     _slim_ui_cache.clear()
     log(f"slim: interval set to {state.SLIM_INTERVAL / 60:g} min from Délest"
@@ -278,3 +332,34 @@ def slim_set_interval(minutes: Optional[float]) -> None:
     slim_record(None, {"result": "settings", "label": "Délest"},
                 f"rythme : un titre toutes les {state.SLIM_INTERVAL / 60:g} min"
                 + (" (valeur du .env)" if minutes is None else ""))
+
+
+def subtitles_text(spec: str) -> str:
+    """Pure : « fr » -> « sous-titres exigés : fr » (pour l'historique)."""
+    return ("sous-titres exigés : tous ceux de l'ancien fichier" if spec == "*"
+            else "sous-titres jamais exigés" if not spec
+            else f"sous-titres exigés : {spec.replace(',', ', ')} (si l'ancien fichier les a)")
+
+
+def slim_set_subtitles(spec: Optional[str]) -> None:
+    """Sous-titres exigés, choisis dans Délest ; None = revenir au .env.
+
+    Raises
+    ------
+    ValueError
+        Réglage illisible (type, langue inconnue).
+    """
+    if spec is None:
+        _slim_settings_write(subtitle_languages=None)
+        media.SLIM_SUBTITLES = media.SLIM_SUBTITLES_ENV
+    else:
+        if not isinstance(spec, str) or len(spec) > 100:
+            raise ValueError("langues des sous-titres : texte attendu (ex. fr, * ou vide)")
+        spec = media.subtitle_spec(spec)
+        _slim_settings_write(subtitle_languages=spec)
+        media.SLIM_SUBTITLES = spec
+    _slim_ui_cache.clear()
+    log(f"slim: subtitles required set to '{media.SLIM_SUBTITLES}' from Délest"
+        + (" (back to the .env value)" if spec is None else ""))
+    slim_record(None, {"result": "settings", "label": "Délest"},
+                subtitles_text(media.SLIM_SUBTITLES) + (" (valeur du .env)" if spec is None else ""))

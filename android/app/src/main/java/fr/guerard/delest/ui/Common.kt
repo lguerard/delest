@@ -70,6 +70,22 @@ import java.net.URLEncoder
 /** The server's address, to link titles to Radarr (:7878) and Sonarr (:8989) on the same host. */
 val LocalServer = staticCompositionLocalOf<String?> { null }
 
+/** Opens the hand search of a title (App shows the dialog). */
+val LocalSearch = staticCompositionLocalOf<(Item) -> Unit> { {} }
+
+private val SEARCHABLE = Regex("movie:\\d+|season:\\d+:\\d+")
+
+/** « rechercher » : list a title's releases and pick one (films and seasons only). */
+@Composable
+fun SearchButton(item: Item) {
+    if (!SEARCHABLE.matches(item.key)) return
+    val open = LocalSearch.current
+    IconButton(onClick = { open(item) }) {
+        Icon(painterResource(R.drawable.ic_search), contentDescription = "rechercher", modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
 /** Search and Films/Séries filter, shared by the list tabs. */
 data class Filter(val query: String = "", val kind: String = "") {
     fun matches(label: String, key: String, kind: String): Boolean {

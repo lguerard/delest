@@ -613,6 +613,26 @@ def selftest() -> None:
     assert lang_set("eng/fre/fre") == {"en", "fr"} == lang_set("English / French")
     assert lang_set(["ger", "deu", "und"]) == {"de"}
     mi = lambda a, s: {"mediaInfo": {"audioLanguages": a, "subtitles": s}}
+    # sous-titres exigés : par défaut les français seulement, « * » tous, vide aucun
+    from .media import subtitle_rule, subtitle_spec
+    assert subtitle_rule("fr") == {"fr"} and subtitle_rule("*") is None and subtitle_rule("") == set()
+    assert subtitle_rule("aucune") == set() and subtitle_rule("toutes") is None
+    assert subtitle_spec("French, eng") == "en,fr" and subtitle_spec(" * ") == "*" and subtitle_spec(None) == ""
+    for bad in ("klingonish", "fr,123"):
+        try:
+            subtitle_rule(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    saved_subs = media.SLIM_SUBTITLES
+    media.SLIM_SUBTITLES = "fr"
+    assert slim_langs_needed([mi("fre/eng", "fre/eng/spa")]) == {"audio": {"en", "fr"}, "subs": {"fr"}}
+    assert slim_langs_needed([mi("fre/eng", "eng/spa")]) == {"audio": {"en", "fr"}, "subs": set()}
+    media.SLIM_SUBTITLES = ""
+    assert slim_langs_needed([mi("fre", "fre/eng")])["subs"] == set()
+    media.SLIM_SUBTITLES = "bad lang"                       # illisible : tous, par prudence
+    assert slim_langs_needed([mi("fre", "fre/eng")])["subs"] == {"en", "fr"}
+    media.SLIM_SUBTITLES = "*"                              # tous : la suite des tests
     need = slim_langs_needed([mi("fre/eng", "fre/eng/spa"), mi("fre", "eng/fre"), {"size": 1}])
     assert need == {"audio": {"fr"}, "subs": {"en", "fr"}}       # ce que TOUS les fichiers ont
     assert slim_langs_needed([{"size": 1}]) == {"audio": set(), "subs": set()}
@@ -717,6 +737,13 @@ def selftest() -> None:
                                        {"title": "autre", "approved": True}], st["rejected"]["movie:1"])
             assert rels[0]["rejections"] == [SLIM_REJECTED_REASON] and not rels[0]["approved"]
             assert rels[1] == {"title": "autre", "approved": True}
+            # seuls les sous-titres français exigés (réglage par défaut) : le même fichier passe
+            media.SLIM_SUBTITLES = "fr"
+            sent.clear()
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+            assert slim_import_result("abcd1234", str(t)) == "imported"
+            assert ("post", "/api/v3/command") in sent
+            media.SLIM_SUBTITLES = "*"
             # fichier qui a tout : importé
             sent.clear()
             new_file["path"] = str(t / "ok.mkv")
@@ -765,6 +792,7 @@ def selftest() -> None:
             hook.server_close()
         finally:
             state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = lang_saved
+            media.SLIM_SUBTITLES = saved_subs
 
     # --- dossiers non suivis : listés, rattachés un par un sur demande
     from . import unmanaged as um
@@ -967,5 +995,136 @@ def selftest() -> None:
             assert load_slim_history()["events"][0]["result"] == "adopted"
         finally:
             state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = um_saved
+
+    # --- recherche à la main : les releases trouvées, l'une prise sur demande
+    from . import manual
+    from .rules import slim_search_rows
+    from .engine import slim_set_subtitles
+    assert manual.parse_key("movie:12") == ("movie", 12, None)
+    assert manual.parse_key("season:3:1") == ("season", 3, 1)
+    for bad in ("movie:", "series:3", "season:3", "movie:1/../x", None, 5):
+        try:
+            manual.parse_key(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    big = rel("plus gros", 25, 4400, full, rej=[same])
+    rows = slim_search_rows(seen + [big], film, rejected=["faible"])
+    by = {r["title"]: r for r in rows}
+    assert rows[0]["title"] == "leger" and by["leger"]["auto"] and by["leger"]["pickable"]
+    assert by["trop gros"]["pickable"] and by["trop gros"]["step"] == "pas assez légère"
+    assert by["1080p"]["pickable"] and not by["1080p"]["auto"]      # le choix de l'utilisateur
+    assert not by["petit"]["pickable"] and by["petit"]["why"] == "Size too small"
+    assert not by["plus gros"]["pickable"] and by["plus gros"]["why"]
+    assert by["faible"]["rejected_before"] and by["faible"]["pickable"]  # reproposée
+    assert [r["pickable"] for r in rows] == sorted((r["pickable"] for r in rows), reverse=True)
+    assert slim_search_rows(seen, []) == []
+    ep_rows = slim_search_rows([rel("episode", 1, 4300, full, rej=[same], season=3)], eps, season=3)
+    assert not ep_rows[0]["pickable"]                               # pas un pack de la saison
+    man_saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
+                 common.arr_api, media.SLIM_SUBTITLES)
+    man_calls = []
+    releases = [dict(r, infoHash="hash" + r["title"].replace(" ", "")) for r in seen]
+
+    def man_arr(target, method, path, **kw):
+        man_calls.append((method, path, kw.get("params"), kw.get("json")))
+        if path == "/api/v3/movie/1":
+            return {"id": 1, "title": "Lourd", "year": 2020, "titleSlug": "lourd"}
+        if path == "/api/v3/movie/2":
+            return {"id": 2, "title": "Vide", "year": 2021}
+        if path == "/api/v3/moviefile":
+            return film if kw["params"]["movieId"] == 1 else []
+        if path == "/api/v3/release" and method == "get":
+            return releases
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim.json"
+            common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "", ""), man_arr
+            save_slim_state({"checked": {}, "pending": {}, "next": "movie", "failed": {},
+                             "rejected": {"movie:1": ["faible"]}})
+            import urllib.request
+            server = slim_ui_server(0)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+
+            def call(route, body=None, origin=None):
+                hdrs = {"Content-Type": "application/json"}
+                hdrs.update({"Origin": origin} if origin else {})
+                req = urllib.request.Request(base + route, headers=hdrs,
+                                             data=None if body is None else json.dumps(body).encode(),
+                                             method="GET" if body is None else "POST")
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read() or b"{}")
+
+            def searched(key):
+                for _ in range(200):
+                    code, got = call("/api/search?key=" + key)
+                    if got.get("state") not in ("running",):
+                        return code, got
+                    time.sleep(0.02)
+                raise AssertionError("recherche sans fin")
+            assert call("/api/search?key=movie:1") == (200, {"key": "movie:1", "state": "none"})
+            assert call("/api/search?key=x")[0] == 400
+            assert call("/api/grab", {"key": "movie:1", "guid": "leger"})[0] == 400   # pas cherché
+            code, got = call("/api/search", {"key": "movie:1"})
+            assert code == 200 and got["state"] in ("running", "done")
+            code, got = searched("movie:1")
+            assert got["state"] == "done" and got["label"] == "Lourd (2020)" and got["seen"] == 6
+            assert got["before"] == 20 * G and got["rows"][0]["title"] == "leger"
+            assert not any(k.startswith("_") for k in got)                # rien d'interne
+            assert call("/api/grab", {"key": "movie:1", "guid": "petit"})[0] == 400   # pas proposable
+            assert call("/api/grab", {"key": "movie:1", "guid": "absente"})[0] == 400
+            assert call("/api/grab", {"key": "movie:1", "guid": "faible"},
+                        origin="http://evil.example")[0] == 403              # CSRF
+            code, got = call("/api/grab", {"key": "movie:1", "guid": "faible"})
+            assert code == 200 and got["title"] == "faible" and got["tracked"], got
+            assert ("post", "/api/v3/release", None, {"guid": "faible", "indexerId": 1}) in man_calls
+            st = load_slim_state()
+            assert st["pending"]["HASHFAIBLE"]["key"] == "movie:1" and st["pending"]["HASHFAIBLE"]["title"] == "faible"
+            assert st["rejected"]["movie:1"] == [] and "movie:1" in st["checked"]
+            t1 = load_slim_history()["titles"]["movie:1"]
+            assert t1["result"] == "grabbed" and t1["by_hand"] and t1["release"] == "faible"
+            assert call("/api/grab", {"key": "movie:1", "guid": "leger"})[0] == 400  # déjà pris
+            call("/api/search", {"key": "movie:1"})
+            searched("movie:1")
+            code, got = call("/api/grab", {"key": "movie:1", "guid": "leger"})
+            assert code == 400 and "attente" in got["error"]                 # un à la fois
+            call("/api/search", {"key": "movie:2"})
+            code, got = searched("movie:2")
+            assert got["state"] == "error" and "aucun fichier" in got["error"]
+            # sous-titres exigés réglables depuis la page, avec le rythme dans le même fichier
+            assert call("/api/settings", {"interval_min": 20})[0] == 200
+            code, got = call("/api/settings", {"subtitle_languages": "French"})
+            assert code == 200 and got["subtitle_languages"] == "fr" and media.SLIM_SUBTITLES == "fr"
+            assert json.loads(_slim_settings_file().read_text()) == {"interval_min": 20, "subtitle_languages": "fr"}
+            o = slim_overview(refresh=True)["settings"]
+            assert o["subtitles"] == "fr" and o["subtitles_overridden"] and o["interval_overridden"]
+            for bad in ({"subtitle_languages": "klingonish"}, {"subtitle_languages": 3},
+                        {"interval_min": 20, "subtitle_languages": "klingonish"},
+                        {"interval_min": 2, "subtitle_languages": "*"}):
+                assert call("/api/settings", bad)[0] == 400, bad
+            assert media.SLIM_SUBTITLES == "fr" and state.SLIM_INTERVAL == 1200   # rien changé
+            assert call("/api/settings", {"subtitle_languages": ""})[1]["subtitle_languages"] == ""
+            media.SLIM_SUBTITLES = "*"
+            slim_settings_load()                                        # redémarrage : gardé
+            assert media.SLIM_SUBTITLES == "" and state.SLIM_INTERVAL == 1200
+            assert "sous-titres jamais exigés" in load_slim_history()["events"][0]["text"]
+            assert call("/api/settings", {"subtitle_languages": None})[0] == 200   # .env
+            assert media.SLIM_SUBTITLES == media.SLIM_SUBTITLES_ENV
+            assert json.loads(_slim_settings_file().read_text()) == {"interval_min": 20}
+            slim_set_subtitles("*")
+            assert media.SLIM_SUBTITLES == "*"
+            assert call("/api/settings", {"interval_min": None, "subtitle_languages": None})[0] == 200
+            assert not _slim_settings_file().exists() and state.SLIM_INTERVAL == SLIM_INTERVAL_ENV
+            server.shutdown()
+            server.server_close()
+        finally:
+            (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
+             common.arr_api, media.SLIM_SUBTITLES) = man_saved
+            state._slim_ui_cache.clear()
 
     print("selftest OK")

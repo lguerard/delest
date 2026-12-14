@@ -58,8 +58,9 @@ Both ways can run together: a replacement is imported only once.
 
 A release name does not tell everything: before importing, Délest **reads the
 tracks of the downloaded file** (Matroska and MP4, no external tool). It must
-keep every audio language and every embedded subtitle language of the current
-file (as read by Radarr/Sonarr; for a season, those all its episodes have).
+keep every audio language of the current file and its **French** embedded
+subtitles (as read by Radarr/Sonarr; for a season, those all its episodes
+have).
 Otherwise it is **rejected**: the old file stays, the release is never taken
 again, the title is set aside for 24 h, and the log says what was missing
 ("audio fr", "sous-titres en"…).
@@ -69,6 +70,9 @@ again, the title is set aside for 24 h, and the log says what was missing
   day, the replacement stays expected.
 - An unreadable format (AVI…) is rejected: nothing proves it keeps the
   languages.
+- Subtitles required: `DELEST_SUBTITLE_LANGUAGES` (`fr` by default; `*` all
+  of the current file's; empty none; or a list, `fr,en`), also set from the
+  page ("Sous-titres exigés" card).
 - `DELEST_LANGUAGES=fr,en` keeps those languages only (a Japanese subtitle in
   the old file is then no longer required). External subtitles (`.srt`) are
   left to Bazarr.
@@ -79,9 +83,18 @@ again, the title is set aside for 24 h, and the log says what was missing
 
 On `DELEST_PORT` (8098): titles checked and why nothing was taken, release by
 release, the queue, replacements in flight, excluded titles, the log, and the
-seedbox state (with the hook). Settings: the pace, and titles excluded by hand
-(a movie, or a whole series from one of its seasons, restorable from
-"Exclus"). The page is in French.
+seedbox state (with the hook). Settings: the pace, the subtitles required, and
+titles excluded by hand (a movie, or a whole series from one of its seasons,
+restorable from "Exclus"). The page is in French.
+
+**Search by hand**: a title's "rechercher" button (checked titles, queue) asks
+the indexers and lists every release found, each with the step where Délest
+would stop and why ("contenu perdu : sans VF", "résolution plus basse"…), the
+one it would take itself, and those already rejected for their languages.
+"Prendre" downloads the chosen one, even one Délest would not have taken,
+as long as it is lighter than the current file (and, for a season, a pack of
+that season); it arrives and replaces the old file like the others, languages
+checked on import. One at a time per title.
 
 **Unmanaged folders**: the "Non suivis" tab lists the folders in the
 Radarr/Sonarr root folders that neither of them tracks (dropped there by hand,
@@ -167,6 +180,7 @@ services:
 | `DELEST_HOOK_PORT` | `8090` (image) | the hook; `0` = no hook |
 | `DELEST_CHECK_LANGUAGES` | `true` | read the tracks before importing; `false` = no language check |
 | `DELEST_LANGUAGES` | | languages to keep (`fr,en`); empty = all those of the current file |
+| `DELEST_SUBTITLE_LANGUAGES` | `fr` | subtitles required, among the current file's: `fr,en`, `*` all, empty none (the page can change it) |
 | `DELEST_CONFIG_DIR` | `/config` | state, history, settings, exclusions |
 | `DELEST_LEGACY_DIR` | | state taken over once (flood-sync's former "allègement") |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | ntfy notifications; empty topic = none |
@@ -180,6 +194,7 @@ services:
 | `state` | settings, state, exclusions, history |
 | `rules` | which titles to check, which release keeps the same content |
 | `engine` | checking one title: search, grab, alerts, pace |
+| `manual` | a search started by hand, the release picked |
 | `importer` | imports (hook, queue), taking over an older state |
 | `hooks` | hook server, seedbox-guard state received |
 | `web` | the page and its API (`ui.html`) |

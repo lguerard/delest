@@ -217,6 +217,23 @@ details.more[open] > summary svg { transform: rotate(180deg); }
 .rel .n { text-align: right; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .rel .stop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
 
+/* Recherche à la main : les releases trouvées, une prise sur demande */
+.acts { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
+.acts .act { margin-left: 0; }
+.act.find:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.sheet-bg { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / .45); display: flex;
+  align-items: flex-start; justify-content: center; padding: 24px 16px; overflow-y: auto; }
+.sheet { width: 100%; max-width: 820px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
+  padding: 16px; box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
+.sheet .top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.sheet h2 { margin: 0; font-size: 17px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sheet .note { font-size: 13px; color: var(--muted); margin: 6px 0 12px; }
+.sheet .rel .stop .btn { margin-left: auto; padding: 5px 12px; }
+.rel.auto { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.rel.off { opacity: .6; }
+.flag { font-size: 11.5px; font-weight: 650; border-radius: 6px; padding: 1px 6px; background: var(--accent-soft); }
+.flag.warn { background: color-mix(in srgb, var(--warn) 20%, transparent); }
+
 /* File d'attente */
 .sect { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 8px; }
 .sect h3 { margin: 0; font-size: 15px; }
@@ -288,7 +305,10 @@ details.group[open] > summary svg.chev { transform: rotate(180deg); }
   .row .poster { display: none; }
   .row .wbar { grid-column: 2; grid-row: 2; }
   .row .size { grid-column: 3; grid-row: 1; }
-  .row .act { grid-column: 3; grid-row: 2; }
+  .row .acts { grid-column: 3; grid-row: 2; }
+  .row .act .lbl { display: none; }
+  .sheet-bg { padding: 8px; }
+  .sheet { padding: 12px; }
   .item { gap: 12px; padding: 10px; }
   .poster { width: 48px; height: 72px; }
 }
@@ -525,7 +545,7 @@ function viewChecked() {
     if (t.result === "old") why = "Vérifié avant l'interface : détail non enregistré. Il le sera à la " +
       "prochaine vérification de ce titre, " + ago(t.at + data.settings.recheck_days * 86400) + ".";
     return h("article", { class: "card item" }, poster(t), h("div", { class: "body" },
-      h("div", { class: "head" }, titleEl(t), kindTag(t.kind), excludeButton(t)),
+      h("div", { class: "head" }, titleEl(t), kindTag(t.kind), h("span", { class: "acts" }, searchButton(t), excludeButton(t))),
       h("div", { class: "line" }, pill(t.result, RESULT[t.result] || t.result),
         h("span", { class: "meta", text: ago(t.at) + " · " + when(t.at) + (t.before && !g ? " · actuel " + size(t.before) : "") })),
       why ? h("div", { class: "why", style: { marginTop: "6px" }, text: why }) : null,
@@ -552,7 +572,7 @@ function viewQueue() {
         h("div", { class: "t" }, h("i", { style: { width: Math.round((r.weight || 0) / maxW * 100) + "%" } })),
         "×" + r.weight.toFixed(1).replace(".", ",")),
       h("div", { class: "size num", text: size(r.size) }),
-      excludeButton(r) || h("span")))));
+      h("span", { class: "acts" }, searchButton(r), excludeButton(r))))));
   }
   return h("div", {}, parts);
 }
@@ -817,9 +837,10 @@ function renderTop() {
   const qs = data.rows.filter((r) => r.status === "candidate" && r.kind === "season").length;
   const nothing = titles.filter((t) => t.result === "nothing").length;
   const tot = Math.max(1, qm + qs);
-  const focused = document.activeElement && document.activeElement.id === "rhythm";
+  const focused = (id) => document.activeElement && document.activeElement.id === id;
   const kpis = [
-    focused ? $("rhythm").closest(".stat") : rhythmCard(st_),
+    focused("rhythm") ? $("rhythm").closest(".stat") : rhythmCard(st_),
+    focused("subs") ? $("subs").closest(".stat") : subsCard(st_),
     stat("À vérifier", "list", String(qm + qs), null, [
       h("div", { class: "split" }, h("span", { style: { width: qm / tot * 100 + "%", background: "var(--accent)" } }),
         h("span", { style: { width: qs / tot * 100 + "%", background: "var(--info)" } })),
@@ -928,6 +949,117 @@ function rhythmCard(s_) {
   return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("pulse"), "Rythme"), sel, h("div", { class: "d" }, note));
 }
 
+const SUBS = [["fr", "Français"], ["*", "Tous"], ["", "Aucun"]];
+function subsText(v) { const o = SUBS.find((x) => x[0] === v); return o ? o[1].toLowerCase() : v; }
+function subsCard(s_) {
+  // Sous-titres exigés à l'import, parmi ceux de l'ancien fichier (l'audio l'est toujours en entier).
+  const cur = s_.subtitles ?? "fr", opts = SUBS.slice();
+  if (!opts.some((o) => o[0] === cur)) opts.push([cur, cur]);
+  const sel = h("select", { "aria-label": "Sous-titres exigés", id: "subs",
+    onchange: (e) => saveSubs(e.target.value) },
+    opts.map(([v, l]) => h("option", { value: v, selected: v === cur ? "selected" : null }, l)));
+  const note = [];
+  if (s_.check_languages === false) note.push("langues non vérifiées (DELEST_CHECK_LANGUAGES=false)");
+  else if (s_.subtitles_overridden) note.push("choisi ici (.env : " + subsText(s_.subtitles_env) + ") · ",
+    h("button", { class: "linkbtn", type: "button", onclick: () => saveSubs(null) }, "rétablir"));
+  else note.push("parmi ceux de l'ancien fichier · valeur du .env");
+  return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("check"), "Sous-titres exigés"), sel,
+    h("div", { class: "d" }, note));
+}
+
+// Recherche à la main : les releases d'un titre, l'une prise sur demande.
+let sheet = null, sheetTimer = 0;     // { key, label, st, busy, msg }
+const sheetEl = document.createElement("div");
+document.body.append(sheetEl);
+function searchButton(r) {
+  if (!/^(movie:\d+|season:\d+:\d+)$/.test(r.key || "")) return null;
+  return h("button", { class: "act find", type: "button", title: "Chercher les releases de ce titre et en choisir une",
+    "aria-label": "rechercher", onclick: (e) => { e.preventDefault(); e.stopPropagation(); openSearch(r.key, r.label); } },
+    icon("search"), h("span", { class: "lbl", text: "rechercher" }));
+}
+async function getSearch(key) {
+  const r = await fetch("api/search?key=" + encodeURIComponent(key), { cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+async function openSearch(key, label) {
+  sheet = { key: key, label: label, st: { state: "running" } };
+  renderSheet();
+  try {
+    const cur = await getSearch(key);       // résultats récents : montrés, relançables
+    sheet.st = cur.state === "done" && !cur.grabbed && Date.now() / 1000 - cur.done < 600 || cur.state === "running"
+      ? cur : await api("api/search", { key: key });
+  } catch (e) { sheet.st = { state: "error", error: e.message }; }
+  renderSheet();
+}
+async function rerunSearch() {
+  if (!sheet) return;
+  sheet.msg = ""; sheet.st = { state: "running" }; renderSheet();
+  try { sheet.st = await api("api/search", { key: sheet.key }); }
+  catch (e) { sheet.st = { state: "error", error: e.message }; }
+  renderSheet();
+}
+function closeSheet() { sheet = null; clearTimeout(sheetTimer); sheetEl.replaceChildren(); }
+async function pickRelease(row) {
+  if (!sheet || sheet.busy) return;
+  const before = sheet.st.before;
+  if (!confirm("Télécharger « " + row.title + " » (" + size(row.size) + (before ? ", " + pct(row.size / before) + " de l'actuel" : "") +
+    ") pour remplacer « " + sheet.label + " » ?\n\nLes langues seront vérifiées à son arrivée : s'il en manque, il sera écarté et l'ancien fichier restera.")) return;
+  sheet.busy = true; renderSheet();
+  try {
+    const r = await api("api/grab", { key: sheet.key, guid: row.guid });
+    sheet.msg = "Téléchargement lancé : " + r.title + ". " + (r.tracked
+      ? "Délest l'importera à son arrivée, après avoir vérifié ses langues."
+      : "Son identifiant est inconnu : Délest ne pourra pas forcer son import.");
+    sheet.st.grabbed = row.guid;
+    load(true);
+  } catch (e) { sheet.msg = "Refusé : " + e.message; }
+  sheet.busy = false; renderSheet();
+}
+function renderSheet() {
+  clearTimeout(sheetTimer);
+  if (!sheet) return sheetEl.replaceChildren();
+  const st = sheet.st, kids = [];
+  if (st.state === "running") {
+    kids.push(h("div", { class: "note", text: "Recherche auprès des indexeurs… (jusqu'à 5 minutes)" }));
+    sheetTimer = setTimeout(async () => {
+      if (!sheet) return;
+      try { sheet.st = await getSearch(sheet.key); } catch (e) { sheet.st = { state: "error", error: e.message }; }
+      renderSheet();
+    }, 2500);
+  } else if (st.state === "error" || st.state === "none") {
+    kids.push(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: st.error || "Recherche introuvable." })),
+      h("button", { class: "linkbtn", type: "button", onclick: rerunSearch }, "relancer la recherche"));
+  } else {
+    const subs = data && data.settings ? subsText(data.settings.subtitles) : "";
+    kids.push(h("div", { class: "note" }, st.seen + " release(s) trouvée(s) " + ago(st.done) + " · actuel " + size(st.before) +
+      " · langues vérifiées à l'import (audio de l'ancien fichier, sous-titres : " + subs + ") · ",
+      h("button", { class: "linkbtn", type: "button", onclick: rerunSearch }, "relancer")));
+    if (sheet.msg) kids.push(h("div", { class: "banner info" }, icon("check"), h("div", { text: sheet.msg })));
+    const rows = st.rows || [];
+    if (!rows.length) kids.push(empty("inbox", "Aucune release trouvée."));
+    kids.push(h("div", { class: "rels" }, rows.map((r) => h("div", { class: "rel" + (r.auto ? " auto" : "") + (r.pickable ? "" : " off") },
+      h("div", {}, h("div", { class: "release", style: { marginTop: 0, color: "var(--ink)" }, text: r.title || "" }),
+        h("div", { class: "meta", text: [r.indexer, r.resolution ? r.resolution + "p" : "", formats(r).join(" · "),
+          (r.languages || []).join(", "), r.seeders != null ? r.seeders + " source(s)" : ""].filter(Boolean).join(" — ") })),
+      h("div", { class: "n" }, size(r.size), h("div", { class: "meta", text: (st.before ? pct(r.size / st.before) + " · " : "") + "score " + r.score })),
+      h("div", { class: "stop" }, pill(r.stage === 9 ? "imported" : "nothing", r.step),
+        r.why ? h("span", { class: "meta", text: r.why }) : null,
+        r.auto ? h("span", { class: "flag", text: "le choix de Délest" }) : null,
+        r.rejected_before ? h("span", { class: "flag warn", text: "déjà écartée (langues)" }) : null,
+        st.grabbed === r.guid ? h("span", { class: "flag", text: "prise" })
+          : r.pickable && !st.grabbed ? h("button", { class: "btn", type: "button", disabled: sheet.busy ? "disabled" : null,
+            onclick: () => pickRelease(r) }, "Prendre") : null)))));
+  }
+  sheetEl.replaceChildren(h("div", { class: "sheet-bg", onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
+    h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Rechercher " + sheet.label },
+      h("div", { class: "top" }, icon("search"), h("h2", { text: sheet.label || sheet.key }),
+        h("button", { class: "linkbtn", type: "button", onclick: closeSheet }, "fermer")),
+      kids)));
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) closeSheet(); });
+
 function excludeButton(r) {
   // Exclure un film, ou une série entière (depuis l'une de ses saisons) ;
   // « rétablir » pour ce qui a été exclu à la main.
@@ -960,6 +1092,7 @@ async function post(url, body, what) {
 }
 function saveExclude(key, excluded, label) { post("api/exclude", { key: key, excluded: excluded, label: label }, "Exclusion"); }
 function saveInterval(minutes) { post("api/settings", { interval_min: minutes }, "Réglage"); }
+function saveSubs(spec) { post("api/settings", { subtitle_languages: spec }, "Réglage"); }
 
 async function load(refresh) {
   $("refresh").disabled = true;
@@ -996,10 +1129,10 @@ applyTheme();
 $("refresh").addEventListener("click", () => load(true));
 $("q").addEventListener("input", render);
 load(false);
-const typing = () => document.activeElement && (document.activeElement.id === "rhythm" ||
+const typing = () => document.activeElement && (["rhythm", "subs"].includes(document.activeElement.id) ||
   ($("view").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)));
 setInterval(() => { if (!typing()) load(false); }, 60000);
-setInterval(() => { if (data && document.activeElement !== $("rhythm")) renderTop(); }, 15000);
+setInterval(() => { if (data && !typing()) renderTop(); }, 15000);
 </script>
 </body>
 </html>

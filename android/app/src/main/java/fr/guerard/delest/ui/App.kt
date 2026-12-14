@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.guerard.delest.DelestViewModel
+import fr.guerard.delest.Item
 import fr.guerard.delest.R
 import fr.guerard.delest.UiState
 import fr.guerard.delest.nowSec
@@ -162,6 +163,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     var pulling by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var unmanaged by rememberSaveable { mutableStateOf(false) }
+    var searchFor by remember { mutableStateOf<Item?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uri = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -287,7 +289,9 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
         Box(Modifier.padding(padding).fillMaxSize()) {
             if (d == null) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
-            } else CompositionLocalProvider(LocalServer provides state.server) {
+            } else CompositionLocalProvider(
+                LocalServer provides state.server, LocalSearch provides { searchFor = it },
+            ) {
                 Column(Modifier.fillMaxSize()) {
                     if (tab != Tab.Overview || unmanaged) FilterBar(filter) { query = it.query; kind = it.kind }
                     PullToRefreshBox(
@@ -298,7 +302,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                         if (unmanaged) UnmanagedScreen(d, filter, vm) else when (tab) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
-                                onSeeChecked = { tabIndex = Tab.Checked.ordinal },
+                                onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSubtitles = vm::setSubtitles,
                             )
                             Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
                             Tab.Queue -> QueueTab(d, filter, now, vm::exclude)
@@ -307,6 +311,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                         }
                     }
                 }
+                searchFor?.let { SearchDialog(it, vm, d.settings.subtitles) { searchFor = null } }
             }
         }
     }

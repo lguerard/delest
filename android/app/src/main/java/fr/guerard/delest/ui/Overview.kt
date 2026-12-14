@@ -57,6 +57,7 @@ import fr.guerard.delest.Guard
 import fr.guerard.delest.Item
 import fr.guerard.delest.Overview
 import fr.guerard.delest.R
+import fr.guerard.delest.subsLabel
 import fr.guerard.delest.Settings
 import fr.guerard.delest.ago
 import fr.guerard.delest.bytes
@@ -82,6 +83,7 @@ fun stateOf(d: Overview): Pair<String, Color> {
 fun OverviewTab(
     d: Overview, now: Double, loadError: String?,
     onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit,
+    onSubtitles: (String?) -> Unit,
 ) {
     val st = d.status
     val s = d.settings
@@ -118,6 +120,7 @@ fun OverviewTab(
             add { m -> NextCheckCard(d, now, m) }
             if (g != null && g.enabled) add { m -> GuardCard(g, now, m) }
             add { m -> RhythmCard(s, onInterval, m) }
+            add { m -> SubsCard(s, onSubtitles, m) }
             add { m -> ToCheckCard(d, m) }
             add { m -> PendingCountCard(d, m) }
             add { m ->
@@ -386,6 +389,58 @@ private fun RhythmCard(s: Settings, onInterval: (Double?) -> Unit, modifier: Mod
                 "Plus de requêtes aux trackers : surveiller le journal.", style = MaterialTheme.typography.bodySmall,
                 color = LocalStatus.current.warn,
             )
+        }
+    }
+}
+
+/** Subtitles required on import, among the old file's ones (audio always is in full). */
+@Composable
+private fun SubsCard(s: Settings, onSubtitles: (String?) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val cur = s.subtitles
+    val opts = (listOf("fr", "*", "") + cur).distinct()
+    StatCard("Sous-titres exigés", R.drawable.ic_check, "", null, modifier) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { open = true },
+            ) {
+                Row(
+                    Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        subsLabel(cur), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Ico(R.drawable.ic_chev, Modifier.padding(start = 4.dp).size(18.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                opts.forEach { o ->
+                    DropdownMenuItem(
+                        text = { Text(subsLabel(o), fontWeight = if (o == cur) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { open = false; if (o != cur) onSubtitles(o) },
+                        trailingIcon = { if (o == cur) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
+        val note = MaterialTheme.colorScheme.onSurfaceVariant
+        when {
+            !s.checkLanguages ->
+                Text("langues non vérifiées (DELEST_CHECK_LANGUAGES=false)", style = MaterialTheme.typography.bodySmall, color = note)
+            s.subtitlesOverridden -> {
+                Text(
+                    "choisi ici (.env : ${subsLabel(s.subtitlesEnv).lowercase()})",
+                    style = MaterialTheme.typography.bodySmall, color = note,
+                )
+                Text(
+                    "Rétablir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onSubtitles(null) }.padding(vertical = 2.dp),
+                )
+            }
+            else -> Text("parmi ceux de l'ancien fichier · valeur du .env", style = MaterialTheme.typography.bodySmall, color = note)
         }
     }
 }
