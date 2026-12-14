@@ -100,6 +100,7 @@ fun CheckedCard(t: Item, d: Overview, now: Double, onExclude: (Item, Boolean) ->
                         TitleText(t)
                         KindTag(t.kind)
                     }
+                    RequeueButton(t)
                     SearchButton(t)
                     ExcludeButton(t, onExclude, compact = true)
                 }
@@ -201,7 +202,11 @@ private fun QueueRow(r: Item, maxW: Double, now: Double, onExclude: (Item, Boole
             Poster(r, small = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 TitleText(r, maxLines = 1)
-                Meta(if (r.checkedAt != null) "vérifié " + ago(r.checkedAt, now) else "jamais vérifié", maxLines = 1)
+                Meta(
+                    (if (r.soon) "en tête (remis à la main) · " else "") +
+                        if (r.checkedAt != null) "vérifié " + ago(r.checkedAt, now) else "jamais vérifié",
+                    maxLines = 1,
+                )
                 // Lourdeur : Mo par minute rapportés au minimum de la qualité.
                 val frac = (r.weight / maxW).coerceIn(0.0, 1.0).toFloat()
                 val bar = MaterialTheme.colorScheme.primary
@@ -219,6 +224,7 @@ private fun QueueRow(r: Item, maxW: Double, now: Double, onExclude: (Item, Boole
                 }
             }
             Text(bytes(r.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            RequeueButton(r)
             SearchButton(r)
             ExcludeButton(r, onExclude, compact = true)
         }
@@ -286,6 +292,7 @@ private fun ExcludedGroup(name: String, rows: List<Item>, d: Overview, now: Doub
                             TitleText(r, maxLines = 1)
                             if (detail.isNotEmpty()) Meta(detail, maxLines = 2)
                         }
+                        RequeueButton(r)
                         ExcludeButton(r, onExclude, compact = true)
                     }
                 }

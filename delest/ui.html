@@ -220,7 +220,7 @@ details.more[open] > summary svg { transform: rotate(180deg); }
 /* Recherche à la main : les releases trouvées, une prise sur demande */
 .acts { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
 .acts .act { margin-left: 0; }
-.act.find:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.act.find:hover, .act.requeue:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .sheet-bg { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / .45); display: flex;
   align-items: flex-start; justify-content: center; padding: 24px 16px; overflow-y: auto; }
 .sheet { width: 100%; max-width: 820px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
@@ -545,7 +545,7 @@ function viewChecked() {
     if (t.result === "old") why = "Vérifié avant l'interface : détail non enregistré. Il le sera à la " +
       "prochaine vérification de ce titre, " + ago(t.at + data.settings.recheck_days * 86400) + ".";
     return h("article", { class: "card item" }, poster(t), h("div", { class: "body" },
-      h("div", { class: "head" }, titleEl(t), kindTag(t.kind), h("span", { class: "acts" }, searchButton(t), excludeButton(t))),
+      h("div", { class: "head" }, titleEl(t), kindTag(t.kind), h("span", { class: "acts" }, requeueButton(t), searchButton(t), excludeButton(t))),
       h("div", { class: "line" }, pill(t.result, RESULT[t.result] || t.result),
         h("span", { class: "meta", text: ago(t.at) + " · " + when(t.at) + (t.before && !g ? " · actuel " + size(t.before) : "") })),
       why ? h("div", { class: "why", style: { marginTop: "6px" }, text: why }) : null,
@@ -567,12 +567,13 @@ function viewQueue() {
       h("div", { class: "rank", text: String(r.rank) }),
       poster(r, true),
       h("div", { style: { minWidth: 0 } }, titleEl(r),
-        h("div", { class: "meta", text: r.checked_at ? "vérifié " + ago(r.checked_at) : "jamais vérifié" })),
+        h("div", { class: "meta", text: (r.soon ? "en tête (remis à la main) · " : "") +
+          (r.checked_at ? "vérifié " + ago(r.checked_at) : "jamais vérifié") })),
       h("div", { class: "wbar", title: "Lourdeur : Mo par minute rapportés au minimum de la qualité" },
         h("div", { class: "t" }, h("i", { style: { width: Math.round((r.weight || 0) / maxW * 100) + "%" } })),
         "×" + r.weight.toFixed(1).replace(".", ",")),
       h("div", { class: "size num", text: size(r.size) }),
-      h("span", { class: "acts" }, searchButton(r), excludeButton(r))))));
+      h("span", { class: "acts" }, requeueButton(r), searchButton(r), excludeButton(r))))));
   }
   return h("div", {}, parts);
 }
@@ -593,7 +594,8 @@ function viewExcluded() {
         h("ul", { class: "glist" }, rs.sort((a, b) => a.label.localeCompare(b.label)).slice(0, 500).map((r) => {
           const detail = r.status === "excluded" ? (r.reason.match(/\(([^)]*)\)$/) || [])[1]
             : r.status === "checked" && r.checked_at ? "revu " + ago(r.checked_at + data.settings.recheck_days * 86400) : "";
-          return h("li", {}, titleEl(r), detail ? h("span", { class: "meta", text: detail }) : null, excludeButton(r));
+          return h("li", {}, titleEl(r), detail ? h("span", { class: "meta", text: detail }) : null,
+            h("span", { class: "acts" }, requeueButton(r), excludeButton(r)));
         })));
       if (openKeys.has("g:" + g)) d.open = true;
       return d;
@@ -841,6 +843,7 @@ function renderTop() {
   const kpis = [
     focused("rhythm") ? $("rhythm").closest(".stat") : rhythmCard(st_),
     focused("subs") ? $("subs").closest(".stat") : subsCard(st_),
+    focused("ratio") ? $("ratio").closest(".stat") : ratioCard(st_),
     stat("À vérifier", "list", String(qm + qs), null, [
       h("div", { class: "split" }, h("span", { style: { width: qm / tot * 100 + "%", background: "var(--accent)" } }),
         h("span", { style: { width: qs / tot * 100 + "%", background: "var(--info)" } })),
@@ -915,14 +918,17 @@ function guardCard(g) {
     el.querySelector(".k").append(h("span", { class: "dot", style: { "--c": c, marginLeft: "auto" } }));
     return el;
   };
-  if (g.stale) return card("?", "flood-sync muet depuis " + ago(g.received).replace("il y a ", ""), "var(--warn)");
-  if (!g.state) return card("…", "garde-fou pas encore vérifié", "var(--muted)");
-  if (g.state === "disabled") return card("garde-fou off", g.detail, "var(--muted)");
-  if (g.state !== "ok") return card("non protégée", "garde-fou arrêté : voir l'alerte", "var(--bad)");
-  const disk = (g.disks || []).reduce((a, d) => (!a || d.free_gb < a.free_gb ? d : a), null);
+  // La place libre (dernier relevé) reste affichée quel que soit l'état.
+  const disk = (g.disks || []).filter((d) => d.free_gb != null).reduce((a, d) => (!a || d.free_gb < a.free_gb ? d : a), null);
+  const free = disk ? String(disk.free_gb).replace(".", ",") + " Go libres" : null;
+  if (g.stale) return card(free || "?", "flood-sync muet depuis " + ago(g.received).replace("il y a ", "") +
+    (free ? " : dernier relevé" : ""), "var(--warn)");
+  if (!g.state) return card(free || "…", "garde-fou pas encore vérifié", "var(--muted)");
+  if (g.state === "disabled") return card(free || "garde-fou off", free ? "garde-fou off · " + g.detail : g.detail, "var(--muted)");
+  if (g.state !== "ok") return card(free || "non protégée", "non protégée : garde-fou arrêté, voir l'alerte", "var(--bad)");
   const w = g.waiting || [];
-  return card(disk ? String(disk.free_gb).replace(".", ",") + " Go libres" : "—",
-    (w.length ? w.length + " en attente de place" : "rien en attente") + " · marge " + g.margin_gb + " Go", "var(--ok)",
+  return card(free || "—",
+    (w.length ? w.length + " en attente de place" : "rien en attente") + (g.margin_gb != null ? " · marge " + g.margin_gb + " Go" : ""), "var(--ok)",
     w.length ? h("div", { class: "chips" }, w.slice(0, 6).map((t) => h("span", { class: "chip", title: t, text: t })),
       w.length > 6 ? h("span", { class: "chip", text: "+" + (w.length - 6) }) : null) : null);
 }
@@ -947,6 +953,21 @@ function rhythmCard(s_) {
   else note.push("valeur du .env");
   if (cur < 15) note.push(h("div", { style: { color: "var(--warn)" }, text: "Plus de requêtes aux trackers : surveiller le journal." }));
   return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("pulse"), "Rythme"), sel, h("div", { class: "d" }, note));
+}
+
+function ratioCard(s_) {
+  // Taille maximale d'une release, en % de l'actuelle : plus bas = moins de remplacements, plus gros gains.
+  const cur = Math.round(s_.ratio * 100), [lo, hi] = s_.ratio_bounds || [20, 90];
+  const opts = [...new Set([30, 40, 50, 55, 60, 65, 70, 75, 80, cur])]
+    .filter((p) => p >= lo && p <= hi || p === cur).sort((a, b) => a - b);
+  const sel = h("select", { "aria-label": "Taille maximale d'une release", id: "ratio",
+    onchange: (e) => saveRatio(Number(e.target.value)) },
+    opts.map((p) => h("option", { value: String(p), selected: p === cur ? "selected" : null }, p + " %")));
+  const note = [];
+  if (s_.ratio_overridden) note.push("choisi ici (.env : " + Math.round(s_.ratio_env * 100) + " %) · ",
+    h("button", { class: "linkbtn", type: "button", onclick: () => saveRatio(null) }, "rétablir"));
+  else note.push("de la taille actuelle, au plus · valeur du .env");
+  return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("down"), "Taille maximale"), sel, h("div", { class: "d" }, note));
 }
 
 const SUBS = [["fr", "Français"], ["*", "Tous"], ["", "Aucun"]];
@@ -1037,8 +1058,11 @@ function renderSheet() {
       " · langues vérifiées à l'import (audio de l'ancien fichier, sous-titres : " + subs + ") · ",
       h("button", { class: "linkbtn", type: "button", onclick: rerunSearch }, "relancer")));
     if (sheet.msg) kids.push(h("div", { class: "banner info" }, icon("check"), h("div", { text: sheet.msg })));
-    const rows = st.rows || [];
-    if (!rows.length) kids.push(empty("inbox", "Aucune release trouvée."));
+    // Celles qui gardent la résolution, le contenu et la version de l'actuel ;
+    // les autres (jamais proposables) repliées.
+    const all = st.rows || [], good = all.filter((r) => r.match !== false), other = all.filter((r) => r.match === false);
+    const rows = sheet.all ? good.concat(other) : good;
+    if (!good.length) kids.push(empty("inbox", all.length ? "Aucune release au même contenu que l'actuel." : "Aucune release trouvée."));
     kids.push(h("div", { class: "rels" }, rows.map((r) => h("div", { class: "rel" + (r.auto ? " auto" : "") + (r.pickable ? "" : " off") },
       h("div", {}, h("div", { class: "release", style: { marginTop: 0, color: "var(--ink)" }, text: r.title || "" }),
         h("div", { class: "meta", text: [r.indexer, r.resolution ? r.resolution + "p" : "", formats(r).join(" · "),
@@ -1051,6 +1075,14 @@ function renderSheet() {
         st.grabbed === r.guid ? h("span", { class: "flag", text: "prise" })
           : r.pickable && !st.grabbed ? h("button", { class: "btn", type: "button", disabled: sheet.busy ? "disabled" : null,
             onclick: () => pickRelease(r) }, "Prendre") : null)))));
+    if (other.length) kids.push(h("button", { class: "linkbtn", type: "button", style: { marginTop: "10px" },
+      onclick: () => { sheet.all = !sheet.all; renderSheet(); } },
+      sheet.all ? "masquer les " + other.length + " autres" : "voir les " + other.length +
+        " autres (résolution plus basse, contenu perdu ou autre version : jamais proposées)"));
+    const row = data && data.rows.find((x) => x.key === sheet.key);
+    if (row && requeueable(row)) kids.push(h("div", { class: "note", style: { marginTop: "12px" } },
+      "Plutôt laisser Délest choisir ? ", h("button", { class: "linkbtn", type: "button",
+        onclick: () => { if (askRequeue(row)) closeSheet(); } }, "remettre en tête de file")));
   }
   sheetEl.replaceChildren(h("div", { class: "sheet-bg", onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
     h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Rechercher " + sheet.label },
@@ -1059,6 +1091,40 @@ function renderSheet() {
       kids)));
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) closeSheet(); });
+
+// Remettre un titre en tête de file : Délest le revérifie au prochain tour
+// de son genre, avec ses règles habituelles.
+function requeueable(r) {
+  return ["checked", "failed"].includes(r.status) || (r.status === "candidate" && !r.soon);
+}
+function askRequeue(r) {
+  const what = r.kind === "movie" || (r.key || "").startsWith("movie:") ? "films" : "saisons";
+  if (!confirm("Remettre « " + r.label + " » en tête de file ? Délest le revérifiera au prochain tour des " +
+    what + ", avec ses règles habituelles (même contenu, plus léger).")) return false;
+  const retry = r.rejected > 0 && confirm(r.rejected + " release(s) de ce titre déjà écartée(s) pour leurs " +
+    "langues. Les retenter aussi ? (leurs langues seront revérifiées à l'import)\nOK : oui · Annuler : non");
+  doRequeue(r.key, retry);
+  return true;
+}
+async function doRequeue(key, retry) {
+  let msg, cls = "info";
+  try {
+    const j = await api("api/requeue", { key: key, retry_rejected: retry });
+    msg = "« " + j.label + " » remis en tête de file" + (j.forgot ? ", " + j.forgot + " release(s) écartée(s) retentée(s)" : "") +
+      " : vérifié au prochain tour.";
+    await load(true);
+  } catch (e) { msg = "Remise en file refusée : " + e.message; cls = "bad"; }
+  $("banners").prepend(h("div", { class: "banner " + cls }, icon(cls === "bad" ? "alert" : "check"), h("div", { text: msg })));
+}
+function requeueButton(r) {
+  if (!/^(movie:\d+|season:\d+:\d+)$/.test(r.key || "") || !requeueable(r)) return null;
+  const first = r.status === "candidate";
+  return h("button", { class: "act requeue", type: "button",
+    title: first ? "Vérifier ce titre au prochain tour" : "Remettre ce titre dans la file, en tête",
+    "aria-label": first ? "en premier" : "revérifier",
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); askRequeue(r); } },
+    icon("refresh"), h("span", { class: "lbl", text: first ? "en premier" : "revérifier" }));
+}
 
 function excludeButton(r) {
   // Exclure un film, ou une série entière (depuis l'une de ses saisons) ;
@@ -1092,6 +1158,7 @@ async function post(url, body, what) {
 }
 function saveExclude(key, excluded, label) { post("api/exclude", { key: key, excluded: excluded, label: label }, "Exclusion"); }
 function saveInterval(minutes) { post("api/settings", { interval_min: minutes }, "Réglage"); }
+function saveRatio(p) { post("api/settings", { ratio_pct: p }, "Réglage"); }
 function saveSubs(spec) { post("api/settings", { subtitle_languages: spec }, "Réglage"); }
 
 async function load(refresh) {
@@ -1129,7 +1196,7 @@ applyTheme();
 $("refresh").addEventListener("click", () => load(true));
 $("q").addEventListener("input", render);
 load(false);
-const typing = () => document.activeElement && (["rhythm", "subs"].includes(document.activeElement.id) ||
+const typing = () => document.activeElement && (["rhythm", "subs", "ratio"].includes(document.activeElement.id) ||
   ($("view").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)));
 setInterval(() => { if (!typing()) load(false); }, 60000);
 setInterval(() => { if (data && !typing()) renderTop(); }, 15000);

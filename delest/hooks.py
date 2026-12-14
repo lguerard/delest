@@ -6,6 +6,7 @@ import threading
 import time
 from typing import Dict, Optional
 
+from . import state
 from .common import env, log
 from .importer import SlimUnverifiable, slim_import_result, slim_pending_hashes
 
@@ -21,11 +22,48 @@ _HOOK_HASH = re.compile(r"^[0-9A-Za-z]{8,128}$")
 # État de seedbox-guard envoyé par flood-sync à chaque tour : sans nouvelles
 # depuis ce délai, la page le dit au lieu d'afficher un état périmé.
 GUARD_FEED_STALE_MINUTES = 15
-_guard_feed: Dict = {"snapshot": None, "at": None}
+_guard_feed: Dict = {"snapshot": None, "at": None, "loaded": False, "saved": 0.0}
+# Gardé sur disque : après un redémarrage de Délest, la page montre le
+# dernier état connu (marqué périmé s'il l'est) au lieu de rien.
+GUARD_FEED_SAVE_SECONDS = 300
+
+
+def _guard_feed_file():
+    return state.SLIM_STATE_FILE.with_name("seedbox_guard.json")
+
+
+def _guard_feed_store(snapshot: Dict, now: float) -> None:
+    """Retenir l'état reçu ; sur disque au plus toutes les 5 min (ou s'il change)."""
+    changed = snapshot != _guard_feed["snapshot"]
+    _guard_feed.update(snapshot=snapshot, at=now, loaded=True)
+    if not changed and now - _guard_feed["saved"] < GUARD_FEED_SAVE_SECONDS:
+        return
+    try:
+        path = _guard_feed_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"snapshot": snapshot, "at": now}))
+        tmp.replace(path)
+        _guard_feed["saved"] = now
+    except OSError as exc:
+        log(f"hook: seedbox-guard state not saved ({exc})")
+
+
+def _guard_feed_load() -> None:
+    """Le dernier état gardé sur disque, une fois au démarrage."""
+    _guard_feed["loaded"] = True
+    try:
+        data = json.loads(_guard_feed_file().read_text())
+        if isinstance(data.get("snapshot"), dict) and isinstance(data.get("at"), (int, float)):
+            _guard_feed.update(snapshot=data["snapshot"], at=float(data["at"]), saved=float(data["at"]))
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def guard_feed_snapshot(now: Optional[float] = None) -> Optional[Dict]:
     """Ce que la page montre de seedbox-guard ; None sans flood-sync."""
+    if not _guard_feed["loaded"]:
+        _guard_feed_load()
     snap, at = _guard_feed["snapshot"], _guard_feed["at"]
     if snap is None:
         return None
@@ -68,7 +106,7 @@ def hook_server(port: int):
                     if guard is not None and not isinstance(guard, dict):
                         raise ValueError("seedbox_guard : objet attendu")
                     if guard is not None:
-                        _guard_feed.update(snapshot=guard, at=time.time())
+                        _guard_feed_store(guard, time.time())
                     return self._reply(200, {"pending": slim_pending_hashes()})
                 hash_, path = body.get("hash"), body.get("path")
                 if not isinstance(hash_, str) or not _HOOK_HASH.match(hash_):

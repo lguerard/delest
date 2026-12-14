@@ -33,6 +33,12 @@ class Api(private val base: String) {
         Unit
     }
 
+    /** Largest release kept, in % of the current size; null puts back the .env value. */
+    suspend fun setRatio(pct: Int?) = withContext(Dispatchers.IO) {
+        call("POST", "/api/settings", JSONObject().put("ratio_pct", pct ?: JSONObject.NULL))
+        Unit
+    }
+
     /** Subtitles required on import ("fr", "*", ""); null puts back the .env value. */
     suspend fun setSubtitles(spec: String?) = withContext(Dispatchers.IO) {
         call("POST", "/api/settings", JSONObject().put("subtitle_languages", spec ?: JSONObject.NULL))
@@ -46,6 +52,12 @@ class Api(private val base: String) {
 
     suspend fun searchGet(key: String): SearchState = withContext(Dispatchers.IO) {
         SearchState.parse(call("GET", "/api/search?key=" + URLEncoder.encode(key, "UTF-8"), null))
+    }
+
+    /** Puts a title first in line; returns its label and how many rejected releases were forgotten. */
+    suspend fun requeue(key: String, retryRejected: Boolean): Pair<String, Int> = withContext(Dispatchers.IO) {
+        val r = JSONObject(call("POST", "/api/requeue", JSONObject().put("key", key).put("retry_rejected", retryRejected)))
+        r.optString("label") to r.optInt("forgot")
     }
 
     /** Takes a release of that search; returns its title and whether Délest tracks it. */

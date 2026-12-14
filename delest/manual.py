@@ -7,9 +7,10 @@ from typing import Dict, Optional, Tuple
 
 from . import common
 from .common import log
-from .engine import _slim_take, _slim_title_releases
-from .rules import _slim_poster, slim_explain, slim_search_rows
-from .state import _SLIM_LOCK, load_slim_state, save_slim_state, _slim_ui_cache
+from .engine import _slim_take, _slim_title_releases, slim_sonarr_v5
+from .rules import (_slim_poster, slim_explain, slim_floors, slim_movie_status,
+                    slim_search_rows, slim_season_status)
+from .state import _SLIM_LOCK, load_slim_state, save_slim_state, _slim_ui_cache, slim_record
 
 # Une recherche à la main interroge les indexeurs (jusqu'à 5 min) : elle
 # tourne à part, la page la suit. Ses résultats servent un moment, le temps
@@ -154,6 +155,7 @@ def grab(key: str, guid, now: Optional[float] = None) -> Dict:
         st = load_slim_state()
         st["checked"][key] = now
         st["failed"].pop(key, None)
+        st.get("soon", {}).pop(key, None)
         bad = st.get("rejected", {}).get(key)
         if bad and release.get("title") in bad:     # choisie : plus refusée d'office
             bad.remove(release.get("title"))
@@ -163,3 +165,77 @@ def grab(key: str, guid, now: Optional[float] = None) -> Dict:
     _slim_ui_cache.clear()
     return {"key": key, "label": job["label"], "title": release.get("title"),
             "size": release.get("size"), "tracked": bool(took)}
+
+
+SLIM_SOON_KEEP_DAYS = 30             # en tête mais jamais vérifié (exclu depuis) : oublié
+
+
+def _status_now(kind: str, id_: int, season: Optional[int], st: Dict,
+                now: float) -> Tuple[str, str, str]:
+    """(statut, raison, titre) du titre d'après l'*arr, avec l'état ``st``."""
+    target = common.RADARR if kind == "movie" else common.SONARR
+    if not (target[1] and target[2]):
+        raise ValueError(f"{target[0]} n'est pas configuré")
+    floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
+    if kind == "movie":
+        m = common.arr_api(target, "get", f"/api/v3/movie/{id_}") or {}
+        if not m.get("id"):
+            raise ValueError("titre introuvable")
+        return (*slim_movie_status(m, st, floors, now)[:2], f"{m.get('title')} ({m.get('year')})")
+    s = common.arr_api(target, "get", f"/api/v3/series/{id_}") or {}
+    se = next((x for x in s.get("seasons") or [] if x.get("seasonNumber") == season), None)
+    if not (s.get("id") and se):
+        raise ValueError("saison introuvable")
+    return (*slim_season_status(s, se, st, floors, now, slim_sonarr_v5(target))[:2],
+            f"{s.get('title')} S{season:02d}")
+
+
+def requeue(key: str, retry_rejected: bool = False, now: Optional[float] = None) -> Dict:
+    """Remettre un titre dans la file, en tête : vérifié au prochain tour de
+    son genre (films et saisons alternent), avec les règles habituelles --
+    seules les releases au même contenu, plus légères, sont prises.
+
+    ``retry_rejected`` : oublier aussi les releases écartées après
+    téléchargement (langues), pour qu'elles puissent être reprises -- par
+    exemple après avoir assoupli la règle des sous-titres. Leurs langues
+    seront revérifiées à l'import.
+
+    Raises
+    ------
+    ValueError
+        Titre en cours de remplacement, introuvable, ou qui ne serait pas
+        vérifié même remis (exclu, déjà léger, saison incomplète...) : rien
+        n'est changé.
+    """
+    kind, id_, season = parse_key(key)
+    if not isinstance(retry_rejected, bool):
+        raise ValueError("retry_rejected (true/false) attendu")
+    now = time.time() if now is None else now
+    with _SLIM_LOCK:
+        st = load_slim_state()
+    if any(p.get("key") == key for p in st["pending"].values()):
+        raise ValueError("un remplacement de ce titre est déjà en attente")
+    st["checked"].pop(key, None)
+    st["failed"].pop(key, None)
+    status, reason, label = _status_now(kind, id_, season, st, now)
+    if status != "candidate":
+        raise ValueError(f"ne serait pas vérifié : {reason}")
+    with _SLIM_LOCK:                  # relu : une vérification a pu passer entre-temps
+        st = load_slim_state()
+        if any(p.get("key") == key for p in st["pending"].values()):
+            raise ValueError("un remplacement de ce titre est déjà en attente")
+        st["checked"].pop(key, None)
+        st["failed"].pop(key, None)
+        soon = st.setdefault("soon", {})
+        for k in [k for k, at in soon.items() if now - at > SLIM_SOON_KEEP_DAYS * 86400]:
+            del soon[k]
+        soon.setdefault(key, now)
+        forgot = len(st.get("rejected", {}).pop(key, None) or []) if retry_rejected else 0
+        save_slim_state(st)
+    _slim_ui_cache.clear()
+    more = f", {forgot} release(s) écartée(s) retentée(s)" if forgot else ""
+    log(f"slim: {label}: back in the queue by hand, first in line"
+        + (f", {forgot} rejected release(s) forgotten" if forgot else ""))
+    slim_record(None, {"at": now, "result": "settings", "label": label},
+                f"remis en tête de file à la main{more}")
+    return {"key": key, "label": label, "forgot": forgot}

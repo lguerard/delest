@@ -12,21 +12,23 @@ from .state import (
     load_slim_history, load_slim_state, _slim_alerts, SLIM_CONTENT_MIN_SCORE,
     SLIM_FAILED_RETRY_HOURS, _SLIM_HIST_LOCK, SLIM_INTERVAL_BOUNDS,
     SLIM_INTERVAL_ENV, _SLIM_LOCK, SLIM_MAX_PENDING, _slim_paused_since,
-    SLIM_RATIO, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
+    SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
+    SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
     slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
 )
 from .rules import (
     _resolution, slim_floors, slim_movie_status, _slim_poster,
-    slim_season_status,
+    slim_queue_order, slim_season_status,
 )
 from . import manual, media
-from .engine import (_slim_check_minutes, slim_set_interval, slim_set_subtitles,
+from .engine import (_slim_check_minutes, _slim_check_ratio, slim_set_interval, slim_set_ratio,
+                     slim_set_subtitles,
                      _slim_settings_read, slim_sonarr_v5)
 from .hooks import guard_feed_snapshot
 from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
 
 UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
-POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab") + UNMANAGED_ROUTES
+POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab", "/api/requeue") + UNMANAGED_ROUTES
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -80,15 +82,19 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
             errors[target[0]] = str(exc)
     for kind in ("movie", "season"):
         queue = sorted((r for r in rows if r["kind"] == kind and r["status"] == "candidate"),
-                       key=lambda r: -r["weight"])
+                       key=lambda r: slim_queue_order(r["key"], r["weight"], st))
         for i, r in enumerate(queue, 1):
             r["rank"] = i
+            r["soon"] = r["key"] in st.get("soon", {})
     for r in rows:
         r["checked_at"] = st["checked"].get(r["key"])
         r["hand_excluded"] = r["exclude_key"] in st["excluded"]
+        r["rejected"] = len(st.get("rejected", {}).get(r["key"]) or [])
     data = {
         "generated": now,
-        "settings": {"enabled": state.SLIM_ENABLED, "ratio": SLIM_RATIO,
+        "settings": {"enabled": state.SLIM_ENABLED, "ratio": state.SLIM_RATIO,
+                     "ratio_env": SLIM_RATIO_ENV, "ratio_bounds": list(SLIM_RATIO_BOUNDS),
+                     "ratio_overridden": "ratio_pct" in _settings_saved(),
                      "interval_min": state.SLIM_INTERVAL / 60, "interval_env_min": SLIM_INTERVAL_ENV / 60,
                      "interval_overridden": state.SLIM_INTERVAL != SLIM_INTERVAL_ENV
                      or "interval_min" in _settings_saved(),
@@ -217,6 +223,9 @@ def slim_ui_server(port: int):
                     return reply(200, {"changed": unmanaged_hide(body.get("path"), body.get("hidden"))})
                 if route == "/api/search":
                     return reply(200, manual.search_start(body.get("key")))
+                if route == "/api/requeue":
+                    return reply(200, manual.requeue(body.get("key"),
+                                                     body.get("retry_rejected", False)))
                 if route == "/api/grab":
                     return reply(200, manual.grab(body.get("key"), body.get("guid")))
                 if route == "/api/exclude":
@@ -226,11 +235,13 @@ def slim_ui_server(port: int):
                                                 body.get("label") or "")
                     return reply(200, {"key": body["key"], "excluded": body["excluded"],
                                        "changed": changed})
-                if not {"interval_min", "subtitle_languages"} & set(body):
-                    raise ValueError("interval_min ou subtitle_languages attendu")
+                if not {"interval_min", "subtitle_languages", "ratio_pct"} & set(body):
+                    raise ValueError("interval_min, subtitle_languages ou ratio_pct attendu")
                 # tout vérifié avant d'appliquer : un refus ne change rien
                 if body.get("interval_min") is not None:
                     _slim_check_minutes(body["interval_min"])
+                if body.get("ratio_pct") is not None:
+                    _slim_check_ratio(body["ratio_pct"])
                 subs = body.get("subtitle_languages")
                 if subs is not None:
                     if not isinstance(subs, str) or len(subs) > 100:
@@ -240,11 +251,15 @@ def slim_ui_server(port: int):
                     slim_set_interval(body["interval_min"])
                 if "subtitle_languages" in body:
                     slim_set_subtitles(subs)
+                if "ratio_pct" in body:
+                    slim_set_ratio(body["ratio_pct"])
             except ValueError as exc:      # JSONDecodeError en hérite
                 return reply(400, {"error": str(exc)})
             except Exception as exc:
                 return reply(500, {"error": str(exc)})
             out = {"interval_min": state.SLIM_INTERVAL / 60}
+            if "ratio_pct" in body:
+                out["ratio"] = state.SLIM_RATIO
             if "subtitle_languages" in body:
                 out["subtitle_languages"] = media.SLIM_SUBTITLES
             reply(200, out)

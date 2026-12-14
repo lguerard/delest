@@ -291,6 +291,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(
                 LocalServer provides state.server, LocalSearch provides { searchFor = it },
+                LocalRequeue provides vm::requeue,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     if (tab != Tab.Overview || unmanaged) FilterBar(filter) { query = it.query; kind = it.kind }
@@ -303,6 +304,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
                                 onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSubtitles = vm::setSubtitles,
+                                onRatio = vm::setRatio,
                             )
                             Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
                             Tab.Queue -> QueueTab(d, filter, now, vm::exclude)

@@ -66,6 +66,8 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
     var busy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<SearchRel?>(null) }
     var run by remember { mutableIntStateOf(0) }        // « Relancer » : une nouvelle recherche
+    var showAll by remember(item.key) { mutableStateOf(false) }
+    var askRequeue by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(item.key, run) {
@@ -126,23 +128,49 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                     s.state != "done" -> Box(Modifier.padding(16.dp)) {
                         Banner(s.error ?: "Recherche introuvable : relance-la.", status.bad)
                     }
-                    else -> LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            Meta(
-                                "${s.seen} release(s) trouvée(s) · actuel ${bytes(s.before)} · langues vérifiées " +
-                                    "à l'import (audio de l'ancien fichier, sous-titres : " +
-                                    subsLabel(subtitles).lowercase() + ")",
-                            )
-                        }
-                        if (s.rows.isEmpty()) item { Empty(R.drawable.ic_inbox, "Aucune release trouvée.") }
-                        items(s.rows) { r -> SearchRow(r, s, busy) { ask = r } }
+                    else -> {
+                        // Celles qui gardent la résolution, le contenu et la version de l'actuel ;
+                        // les autres, jamais proposables, repliées.
+                        val good = s.rows.filter { it.match }
+                        val other = s.rows.filterNot { it.match }
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                Meta(
+                                    "${s.seen} release(s) trouvée(s) · actuel ${bytes(s.before)} · langues vérifiées " +
+                                        "à l'import (audio de l'ancien fichier, sous-titres : " +
+                                        subsLabel(subtitles).lowercase() + ")",
+                                )
+                            }
+                            if (good.isEmpty()) item {
+                                Empty(
+                                    R.drawable.ic_inbox,
+                                    if (s.rows.isEmpty()) "Aucune release trouvée." else "Aucune release au même contenu que l'actuel.",
+                                )
+                            }
+                            items(if (showAll) good + other else good) { r -> SearchRow(r, s, busy) { ask = r } }
+                            if (other.isNotEmpty()) item {
+                                TextButton(onClick = { showAll = !showAll }) {
+                                    Text(
+                                        if (showAll) "Masquer les ${other.size} autres"
+                                        else "Voir les ${other.size} autres (résolution plus basse, contenu perdu ou autre version)",
+                                    )
+                                }
+                            }
+                            if (item.requeueable()) item {
+                                Column(Modifier.padding(top = 4.dp)) {
+                                    Meta("Plutôt laisser Délest choisir ?")
+                                    TextButton(onClick = { askRequeue = true }) { Text("Remettre en tête de file") }
+                                }
+                            }
+                    }
                     }
                 }
             }
         }
+        if (askRequeue) RequeueDialog(item, onClose = { askRequeue = false }, onDone = onClose)
         ask?.let { r ->
             val before = st?.before ?: 0.0
             AlertDialog(

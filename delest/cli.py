@@ -6,7 +6,6 @@ from pathlib import Path
 
 from . import common, state
 from .common import CONFIG_DIR, log
-from .state import SLIM_RATIO
 from .engine import slim_settings_load, slim_start
 from .importer import (
     LEGACY_DIR, migrate_legacy, SLIM_QUEUE_IMPORT, slim_queue_imports,
@@ -26,7 +25,7 @@ def main() -> None:
     slim_settings_load()
     apps = ", ".join(t[0] for t in (common.RADARR, common.SONARR) if t[1] and t[2]) or "none"
     log(f"delest: {'on' if state.SLIM_ENABLED else 'off (DELEST_ENABLED=false): page only'}, "
-        f"{apps}, one title every {state.SLIM_INTERVAL / 60:g} min, at most {SLIM_RATIO:.0%} "
+        f"{apps}, one title every {state.SLIM_INTERVAL / 60:g} min, at most {state.SLIM_RATIO:.0%} "
         f"of the size, imports: {'hook' if HOOK_PORT > 0 else 'no hook'}"
         f"{', *arr queue' if SLIM_QUEUE_IMPORT else ''}")
     slim_ui_start()

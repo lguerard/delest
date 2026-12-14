@@ -100,6 +100,38 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Back in the queue, first in line: checked with the usual rules at its next turn. */
+    fun requeue(item: Item, retryRejected: Boolean) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                val (label, forgot) = api.requeue(item.key, retryRejected)
+                _state.update {
+                    it.copy(message = "« ${label.ifEmpty { item.label }} » remis en tête de file" +
+                        (if (forgot > 0) ", $forgot release(s) écartée(s) retentée(s)" else ""))
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Remise en file refusée : " + friendly(e)) }
+            }
+        }
+    }
+
+    fun setRatio(pct: Int?) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.setRatio(pct)
+                _state.update {
+                    it.copy(message = "Taille maximale : " + if (pct == null) "valeur du .env" else "$pct % de l'actuelle")
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Réglage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     fun setSubtitles(spec: String?) {
         val api = api() ?: return
         viewModelScope.launch {

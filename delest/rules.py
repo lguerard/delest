@@ -3,11 +3,12 @@
 import re
 from typing import Dict, Optional, Set, Tuple
 
+from . import state
 from .common import fmt_size
 from .media import slim_langs_needed
 from .state import (
     SLIM_CONTENT_CFS, SLIM_CONTENT_LABELS, SLIM_CONTENT_MIN_SCORE,
-    SLIM_FAILED_RETRY_HOURS, SLIM_RATIO, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK,
+    SLIM_FAILED_RETRY_HOURS, SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK,
     SLIM_SEASON_MIN_AGE_DAYS,
 )
 
@@ -93,21 +94,29 @@ def slim_movie_status(m: Dict, st: Dict, floors: Dict[int, float],
     if not floor:
         return "excluded", ("plancher inconnu : aucune taille minimale réglée dans "
                             "Radarr (Settings > Quality)"), 0.0
-    if rate * SLIM_RATIO < floor:     # même 40 % plus léger, ce serait sous le plancher
+    if rate * state.SLIM_RATIO < floor:     # même 40 % plus léger, ce serait sous le plancher
         return "excluded", (f"déjà léger ({rate:.0f} Mo/min, plancher {floor:.0f} : "
-                            f"{SLIM_RATIO:.0%} passerait dessous)"), weight
+                            f"{state.SLIM_RATIO:.0%} passerait dessous)"), weight
     return "candidate", "à vérifier", weight
 
 
 def slim_movie_candidates(movies: list, st: Dict, floors: Dict[int, float],
                           now: float) -> list:
-    """Films à vérifier, du plus lourd (Mo/min rapporté au plancher) au plus léger."""
+    """Films à vérifier : remis en tête à la main d'abord, puis du plus lourd
+    (Mo/min rapporté au plancher) au plus léger."""
     out = []
     for m in movies:
         status, _, weight = slim_movie_status(m, st, floors, now)
         if status == "candidate":
             out.append((weight, f"movie:{m.get('id')}", m))
-    return [(k, m) for _, k, m in sorted(out, key=lambda x: -x[0])]
+    return [(k, m) for _, k, m in sorted(out, key=lambda x: slim_queue_order(x[1], x[0], st))]
+
+
+def slim_queue_order(key: str, weight: float, st: Dict) -> Tuple:
+    """Pure : clé de tri de la file -- remis en tête à la main (le plus ancien
+    d'abord), puis du plus lourd au plus léger."""
+    soon = st.get("soon", {})
+    return (0, soon[key], 0.0) if key in soon else (1, 0.0, -weight)
 
 
 def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float],
@@ -158,9 +167,9 @@ def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float]
     known = _slim_state_status(f"season:{s.get('id')}:{n}", st, now)
     if known:
         return known[0], known[1], weight
-    if rate * SLIM_RATIO < low:
+    if rate * state.SLIM_RATIO < low:
         return "excluded", (f"déjà léger ({rate:.0f} Mo/min, plancher {low:.0f} : "
-                            f"{SLIM_RATIO:.0%} passerait dessous)"), weight
+                            f"{state.SLIM_RATIO:.0%} passerait dessous)"), weight
     return "candidate", "à vérifier", weight
 
 
@@ -174,7 +183,7 @@ def slim_season_candidates(series: list, st: Dict, floors: Dict[int, float],
             if status == "candidate":
                 n = season.get("seasonNumber") or 0
                 out.append((weight, f"season:{s.get('id')}:{n}", s, n))
-    return [(k, s, n) for _, k, s, n in sorted(out, key=lambda x: -x[0])]
+    return [(k, s, n) for _, k, s, n in sorted(out, key=lambda x: slim_queue_order(x[1], x[0], st))]
 
 
 def _slim_rejection_ok(reasons) -> bool:
@@ -262,6 +271,7 @@ SLIM_STAGES = {1: "refusée par Radarr/Sonarr", 2: "pas un pack de la saison",
                6: "pas assez légère", 7: "score trop bas",
                8: "une meilleure release existe", 9: "retenue"}
 SLIM_KEPT = 9
+SLIM_MATCH = 6         # au-delà de « autre version » : même résolution, contenu, version
 
 
 def _slim_context(releases: list, files: list, season: Optional[int],
@@ -362,7 +372,7 @@ def slim_explain(releases: list, files: list, season: Optional[int] = None,
         return out
     rows = []
     for r in releases:
-        stage, why = _slim_verdict(r, ctx, SLIM_RATIO)
+        stage, why = _slim_verdict(r, ctx, state.SLIM_RATIO)
         out["stages"][SLIM_STAGES[stage]] = out["stages"].get(SLIM_STAGES[stage], 0) + 1
         rows.append((stage, r, why))
     rows.sort(key=lambda x: (-x[0], x[1].get("size") or 0))
@@ -389,7 +399,7 @@ def slim_pick(releases: list, files: list, season: Optional[int] = None,
               content: Optional[Set[str]] = None,
               runtime: Optional[float] = None) -> Optional[Dict]:
     """Choisir la release qui allège sans rien perdre, ou None (voir _slim_matches)."""
-    picks = _slim_matches(releases, files, season, SLIM_RATIO, content, runtime)
+    picks = _slim_matches(releases, files, season, state.SLIM_RATIO, content, runtime)
     return picks[0] if picks else None
 
 
@@ -414,7 +424,7 @@ def slim_why_not(releases: list, files: list, season: Optional[int] = None,
     light = min(same, key=lambda r: r["size"])
     pct = light["size"] / size_now if size_now else 0
     return (f"la plus légère au même contenu fait {fmt_size(light['size'])} "
-            f"({pct:.0%} de l'actuel), il faut <= {SLIM_RATIO:.0%}")
+            f"({pct:.0%} de l'actuel), il faut <= {state.SLIM_RATIO:.0%}")
 
 
 def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
@@ -422,10 +432,11 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
                      rejected=None, limit: int = 80) -> list:
     """Pure : les releases d'une recherche lancée à la main, pour en choisir une.
 
-    Chacune avec l'étape où Délest s'arrêterait et sa raison. ``pickable`` :
-    un pack de la bonne saison (ou un film) que l'*arr n'a pas refusé pour
-    une raison bloquante, plus léger que l'actuel ; le reste (résolution,
-    contenu, score...) est le choix de l'utilisateur. Une release déjà
+    Chacune avec l'étape où Délest s'arrêterait et sa raison. ``match`` :
+    elle garde ce que le fichier actuel a -- pack de la bonne saison, pas
+    refusée par l'*arr pour une raison bloquante, même résolution ou mieux,
+    même contenu, même version. ``pickable`` : en plus, plus légère que
+    l'actuel ; le reste (taille exacte, score) est le choix de l'utilisateur. Une release déjà
     écartée après téléchargement (``rejected``) reste proposée : les langues
     sont de toute façon vérifiées à l'import. ``auto`` : celle que Délest
     prendrait seul.
@@ -437,9 +448,10 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
     auto = slim_pick(slim_mark_rejected(releases, rejected), files, season, content, runtime)
     rows = []
     for r in releases:
-        stage, why = _slim_verdict(r, ctx, SLIM_RATIO)
+        stage, why = _slim_verdict(r, ctx, state.SLIM_RATIO)
         size = r.get("size") or 0
         light = 0 < size < ctx["size_now"]
+        match = stage >= SLIM_MATCH
         rows.append({
             "guid": r.get("guid"), "title": r.get("title"), "indexer": r.get("indexer"),
             "size": size, "score": r.get("customFormatScore") or 0, "resolution": _resolution(r),
@@ -449,8 +461,9 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
             "protocol": r.get("protocol"), "seeders": r.get("seeders"), "age": r.get("age"),
             "stage": stage, "step": SLIM_STAGES[stage],
             "why": why or ("" if light else "pas plus légère que l'actuelle"),
+            "match": match,
             "pickable": bool(r.get("guid") and r.get("indexerId") is not None
-                             and stage >= 3 and light),
+                             and match and light),
             "auto": auto is r, "rejected_before": r.get("title") in rejected})
     rows.sort(key=lambda x: (not x["pickable"], -x["stage"], x["size"]))
     return rows[:limit]

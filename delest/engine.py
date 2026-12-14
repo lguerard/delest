@@ -11,6 +11,7 @@ from .common import fmt_size, log, notify
 from .state import (
     load_slim_state, save_slim_state, _slim_alerts, SLIM_FAILED_RETRY_HOURS,
     SLIM_INDEXER_CHECKS, SLIM_INTERVAL_BOUNDS, SLIM_INTERVAL_ENV, _SLIM_LOCK,
+    SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
     SLIM_MAX_PAUSE_HOURS, SLIM_MAX_PENDING, _slim_paused_since,
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
@@ -228,8 +229,10 @@ def slim_tick(now: Optional[float] = None) -> None:
         if "checked" in found:
             st["checked"][found["checked"]] = now
             st["failed"].pop(found["checked"], None)
+            st.get("soon", {}).pop(found["checked"], None)
         if "failed" in found:
             st["failed"][found["failed"]] = now
+            st.get("soon", {}).pop(found["failed"], None)
         if "pending" in found:
             st["pending"][found["pending"][0]] = found["pending"][1]
         save_slim_state(st)
@@ -290,6 +293,7 @@ def _slim_settings_write(**changes) -> None:
 def slim_settings_load() -> None:
     """Appliquer les réglages choisis dans Délest (ils priment sur le .env)."""
     state.SLIM_INTERVAL, media.SLIM_SUBTITLES = SLIM_INTERVAL_ENV, media.SLIM_SUBTITLES_ENV
+    state.SLIM_RATIO = SLIM_RATIO_ENV
     try:
         data = _slim_settings_read()
     except Exception as exc:
@@ -305,6 +309,40 @@ def slim_settings_load() -> None:
             media.SLIM_SUBTITLES = media.subtitle_spec(data["subtitle_languages"])
     except Exception as exc:
         log(f"slim: subtitle setting unreadable ({exc}), using the .env value")
+    try:
+        if data.get("ratio_pct") is not None:
+            state.SLIM_RATIO = _slim_check_ratio(data["ratio_pct"]) / 100
+    except Exception as exc:
+        log(f"slim: size limit setting unreadable ({exc}), using the .env value")
+
+
+def _slim_check_ratio(pct) -> int:
+    """Pure : pourcentage valide pour la taille maximale, sinon ValueError."""
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or pct != int(pct):
+        raise ValueError("pourcentage entier attendu")
+    lo, hi = SLIM_RATIO_BOUNDS
+    if not lo <= pct <= hi:
+        raise ValueError(f"entre {lo} et {hi} %")
+    return int(pct)
+
+
+def slim_set_ratio(pct: Optional[int]) -> None:
+    """Taille maximale d'une release (en % de l'actuelle), choisie dans
+    Délest ; None = revenir au .env. Vaut pour les vérifications à venir :
+    les titres déjà vérifiés le sont de nouveau à leur tour (ou « revérifier »)."""
+    if pct is None:
+        _slim_settings_write(ratio_pct=None)
+        state.SLIM_RATIO = SLIM_RATIO_ENV
+    else:
+        pct = _slim_check_ratio(pct)
+        _slim_settings_write(ratio_pct=pct)
+        state.SLIM_RATIO = pct / 100
+    _slim_ui_cache.clear()
+    log(f"slim: size limit set to {state.SLIM_RATIO:.0%} from Délest"
+        + (" (back to the .env value)" if pct is None else ""))
+    slim_record(None, {"result": "settings", "label": "Délest"},
+                f"taille maximale : {round(state.SLIM_RATIO * 100)} % de l'actuelle"
+                + (" (valeur du .env)" if pct is None else ""))
 
 
 def _slim_check_minutes(minutes) -> float:

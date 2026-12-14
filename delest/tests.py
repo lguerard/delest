@@ -152,6 +152,14 @@ def selftest() -> None:
                "movieFile": {"size": 5e9, "quality": {"quality": {"resolution": 2160}}}}]
     c = slim_movie_candidates(movies, st, {2160: 34.5, 1080: 12.5}, now=2000)
     assert [k for k, _ in c] == ["movie:1"]       # 2 vérifié récemment, 3 déjà léger
+    # remis en tête à la main : avant les plus lourds, le plus ancien d'abord
+    movies4 = movies[:1] + [dict(movies[0], id=4, movieFile={**movies[0]["movieFile"], "size": 15e9}),
+                            dict(movies[0], id=5, movieFile={**movies[0]["movieFile"], "size": 12e9})]
+    c = slim_movie_candidates(movies4, {**st, "soon": {"movie:5": 30, "movie:4": 40}},
+                              {2160: 34.5}, now=2000)
+    assert [k for k, _ in c] == ["movie:5", "movie:4", "movie:1"]
+    assert [k for k, _ in slim_movie_candidates(movies4, st, {2160: 34.5}, now=2000)] == \
+        ["movie:1", "movie:4", "movie:5"]
     series = [{"id": 7, "title": "S", "monitored": True, "runtime": 50, "seasons": [
         {"seasonNumber": 1, "monitored": True, "statistics": {"episodeFileCount": 6,
          "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "previousAiring": "2020-01-01T00:00:00Z"}},
@@ -550,6 +558,11 @@ def selftest() -> None:
             assert guard_feed_snapshot(now=time.time() + 16 * 60)["stale"] is True
             assert hpost("/hook/sync", {}) == (200, {"pending": ["AAAA1111"]})   # sans garde-fou
             assert guard_feed_snapshot()["waiting"] == ["Dune"]
+            # gardé sur disque : un redémarrage de Délest montre le dernier état connu
+            _guard_feed.update(snapshot=None, at=None, loaded=False)
+            snap = guard_feed_snapshot()
+            assert snap["disks"] == [{"free_gb": 120.5}] and snap["stale"] is False
+            assert guard_feed_snapshot(now=time.time() + 16 * 60)["stale"] is True
             assert hpost("/hook/import", {"hash": "aaaa1111", "path": "/downloads/Lourd"}) == \
                 (200, {"imported": True, "rejected": False, "pending": []})
             assert hpost("/hook/import", {"hash": "eeee5555", "path": "/downloads/X"}) == \
@@ -580,7 +593,7 @@ def selftest() -> None:
             for srv in (hook, ui):
                 srv.shutdown()
                 srv.server_close()
-            _guard_feed.update(snapshot=None, at=None)
+            _guard_feed.update(snapshot=None, at=None, loaded=True)
         finally:
             state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, importer._slim_queue_last = hook_saved
             _slim_queue_tried.clear()
@@ -1013,7 +1026,9 @@ def selftest() -> None:
     by = {r["title"]: r for r in rows}
     assert rows[0]["title"] == "leger" and by["leger"]["auto"] and by["leger"]["pickable"]
     assert by["trop gros"]["pickable"] and by["trop gros"]["step"] == "pas assez légère"
-    assert by["1080p"]["pickable"] and not by["1080p"]["auto"]      # le choix de l'utilisateur
+    assert by["trop gros"]["match"] and not by["1080p"]["match"]
+    assert not by["1080p"]["pickable"] and by["1080p"]["step"] == "résolution plus basse"
+    assert not by["VO"]["pickable"] and by["VO"]["step"] == "contenu perdu"  # pas au même contenu
     assert not by["petit"]["pickable"] and by["petit"]["why"] == "Size too small"
     assert not by["plus gros"]["pickable"] and by["plus gros"]["why"]
     assert by["faible"]["rejected_before"] and by["faible"]["pickable"]  # reproposée
@@ -1032,6 +1047,13 @@ def selftest() -> None:
             return {"id": 1, "title": "Lourd", "year": 2020, "titleSlug": "lourd"}
         if path == "/api/v3/movie/2":
             return {"id": 2, "title": "Vide", "year": 2021}
+        if path == "/api/v3/movie/3":
+            return {"id": 3, "title": "Remis", "year": 2019, "monitored": True, "hasFile": True,
+                    "runtime": 120, "movieFile": {"size": 20 * G, "quality": {"quality": {"resolution": 2160}}}}
+        if path == "/api/v3/movie/4":
+            return {"id": 4, "title": "Ignoré", "year": 2018, "monitored": False}
+        if path == "/api/v3/qualitydefinition":
+            return [{"quality": {"resolution": 2160}, "minSize": 15}]
         if path == "/api/v3/moviefile":
             return film if kw["params"]["movieId"] == 1 else []
         if path == "/api/v3/release" and method == "get":
@@ -1096,6 +1118,32 @@ def selftest() -> None:
             call("/api/search", {"key": "movie:2"})
             code, got = searched("movie:2")
             assert got["state"] == "error" and "aucun fichier" in got["error"]
+            # remis en tête de file à la main, avec ou sans ses releases écartées
+            with state._SLIM_LOCK:
+                st = load_slim_state()
+                st["checked"]["movie:3"], st["failed"]["movie:3"] = time.time(), time.time()
+                st["rejected"]["movie:3"] = ["dodo", "autre"]
+                save_slim_state(st)
+            assert call("/api/requeue", {"key": "movie:3"}, origin="http://evil.example")[0] == 403
+            code, got = call("/api/requeue", {"key": "movie:1"})
+            assert code == 400 and "attente" in got["error"]                 # en cours de remplacement
+            code, got = call("/api/requeue", {"key": "movie:4"})
+            assert code == 400 and "non surveillé" in got["error"]           # ne serait pas vérifié
+            assert call("/api/requeue", {"key": "movie:3", "retry_rejected": "oui"})[0] == 400
+            assert call("/api/requeue", {"key": "series:3"})[0] == 400
+            st = load_slim_state()
+            assert "movie:3" in st["checked"] and "soon" not in st          # refusé : rien changé
+            code, got = call("/api/requeue", {"key": "movie:3"})
+            assert code == 200 and got == {"key": "movie:3", "label": "Remis (2019)", "forgot": 0}, got
+            st = load_slim_state()
+            assert "movie:3" not in st["checked"] and "movie:3" not in st["failed"]
+            assert "movie:3" in st["soon"] and st["rejected"]["movie:3"] == ["dodo", "autre"]
+            first = st["soon"]["movie:3"]
+            code, got = call("/api/requeue", {"key": "movie:3", "retry_rejected": True})
+            assert code == 200 and got["forgot"] == 2
+            st = load_slim_state()
+            assert "movie:3" not in st["rejected"] and st["soon"]["movie:3"] == first  # place gardée
+            assert "remis en tête" in load_slim_history()["events"][0]["text"]
             # sous-titres exigés réglables depuis la page, avec le rythme dans le même fichier
             assert call("/api/settings", {"interval_min": 20})[0] == 200
             code, got = call("/api/settings", {"subtitle_languages": "French"})
@@ -1120,11 +1168,30 @@ def selftest() -> None:
             assert media.SLIM_SUBTITLES == "*"
             assert call("/api/settings", {"interval_min": None, "subtitle_languages": None})[0] == 200
             assert not _slim_settings_file().exists() and state.SLIM_INTERVAL == SLIM_INTERVAL_ENV
+            # taille maximale (en % de l'actuelle) réglable depuis la page et l'appli
+            for bad in (10, 95, 55.5, "50", True, None):
+                code, _ = call("/api/settings", {"ratio_pct": bad})
+                assert code == (200 if bad is None else 400), bad
+            assert state.SLIM_RATIO == state.SLIM_RATIO_ENV and not _slim_settings_file().exists()
+            code, got = call("/api/settings", {"ratio_pct": 50})
+            assert code == 200 and got["ratio"] == 0.5 and state.SLIM_RATIO == 0.5
+            o = slim_overview(refresh=True)["settings"]
+            assert o["ratio"] == 0.5 and o["ratio_overridden"] and o["ratio_env"] == state.SLIM_RATIO_ENV
+            assert o["ratio_bounds"] == [20, 90]
+            assert slim_search_rows([rel("moitie", 11, 4300, full, rej=[same])], film)[0]["step"] \
+                == "pas assez légère"                                     # 55 % > 50 %
+            state.SLIM_RATIO = 0.6
+            slim_settings_load()                                        # redémarrage : gardé
+            assert state.SLIM_RATIO == 0.5
+            assert "taille maximale : 50 %" in load_slim_history()["events"][0]["text"]
+            assert call("/api/settings", {"ratio_pct": None})[0] == 200
+            assert state.SLIM_RATIO == state.SLIM_RATIO_ENV and not _slim_settings_file().exists()
             server.shutdown()
             server.server_close()
         finally:
             (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
              common.arr_api, media.SLIM_SUBTITLES) = man_saved
+            state.SLIM_RATIO = state.SLIM_RATIO_ENV
             state._slim_ui_cache.clear()
 
     print("selftest OK")

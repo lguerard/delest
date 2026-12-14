@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +73,65 @@ val LocalServer = staticCompositionLocalOf<String?> { null }
 
 /** Opens the hand search of a title (App shows the dialog). */
 val LocalSearch = staticCompositionLocalOf<(Item) -> Unit> { {} }
+
+/** Puts a title back in the queue, first in line (App calls the view model). */
+val LocalRequeue = staticCompositionLocalOf<(Item, Boolean) -> Unit> { { _, _ -> } }
+
+/** Checked or set aside: « revérifier » ; already in the queue: « en premier ». */
+fun Item.requeueable(): Boolean = SEARCHABLE.matches(key) &&
+    (status == "checked" || status == "failed" || (status == "candidate" && !soon))
+
+/**
+ * « revérifier » : back in the queue, first in line; Délest checks it at its
+ * next turn with the usual rules. Asks first, and whether to retry the
+ * releases already rejected for their languages.
+ */
+@Composable
+fun RequeueButton(item: Item) {
+    if (!item.requeueable()) return
+    var ask by remember { mutableStateOf(false) }
+    val first = item.status == "candidate"
+    IconButton(onClick = { ask = true }) {
+        Icon(painterResource(R.drawable.ic_refresh), contentDescription = if (first) "en premier" else "revérifier",
+            modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+    if (ask) RequeueDialog(item, onClose = { ask = false })
+}
+
+@Composable
+fun RequeueDialog(item: Item, onClose: () -> Unit, onDone: () -> Unit = {}) {
+    val requeue = LocalRequeue.current
+    var retry by remember { mutableStateOf(false) }
+    val what = if (item.kind == "movie") "films" else "saisons"
+    AlertDialog(
+        onDismissRequest = onClose,
+        icon = { Ico(R.drawable.ic_refresh, Modifier.size(24.dp)) },
+        title = { Text("Remettre en tête de file ?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "« ${item.label} » sera revérifié au prochain tour des $what, avec les règles " +
+                        "habituelles : seule une release au même contenu, plus légère, est prise.",
+                )
+                if (item.rejected > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { retry = !retry },
+                    ) {
+                        Checkbox(checked = retry, onCheckedChange = { retry = it })
+                        Text(
+                            "Retenter aussi ${item.rejected} release(s) déjà écartée(s) pour leurs langues " +
+                                "(revérifiées à l'import)",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onClose(); onDone(); requeue(item, retry) }) { Text("Remettre") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Annuler") } },
+    )
+}
 
 private val SEARCHABLE = Regex("movie:\\d+|season:\\d+:\\d+")
 
