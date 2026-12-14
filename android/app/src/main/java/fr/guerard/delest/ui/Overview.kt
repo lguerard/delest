@@ -83,7 +83,7 @@ fun stateOf(d: Overview): Pair<String, Color> {
 fun OverviewTab(
     d: Overview, now: Double, loadError: String?,
     onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit,
-    onSubtitles: (String?) -> Unit,
+    onSubtitles: (String?) -> Unit, onRatio: (Int?) -> Unit,
 ) {
     val st = d.status
     val s = d.settings
@@ -121,6 +121,7 @@ fun OverviewTab(
             if (g != null && g.enabled) add { m -> GuardCard(g, now, m) }
             add { m -> RhythmCard(s, onInterval, m) }
             add { m -> SubsCard(s, onSubtitles, m) }
+            add { m -> RatioCard(s, onRatio, m) }
             add { m -> ToCheckCard(d, m) }
             add { m -> PendingCountCard(d, m) }
             add { m ->
@@ -317,14 +318,23 @@ private fun NextCheckCard(d: Overview, now: Double, modifier: Modifier) {
 private fun GuardCard(g: Guard, now: Double, modifier: Modifier) {
     val s = LocalStatus.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // La place libre (dernier relevé) reste affichée quel que soit l'état.
+    val free = g.minFreeGb?.let { num(it) + " Go libres" }
     when {
-        g.stale -> StatCard("Seedbox", R.drawable.ic_disk, "?",
-            "flood-sync muet depuis " + ago(g.received, now).removePrefix("il y a "), modifier, s.warn)
-        g.state == null -> StatCard("Seedbox", R.drawable.ic_disk, "…", "garde-fou pas encore vérifié", modifier, muted)
-        g.state == "disabled" -> StatCard("Seedbox", R.drawable.ic_disk, "garde-fou off", g.detail, modifier, muted)
-        g.state != "ok" -> StatCard("Seedbox", R.drawable.ic_disk, "non protégée", "garde-fou arrêté : voir l'alerte", modifier, s.bad)
+        g.stale -> StatCard("Seedbox", R.drawable.ic_disk, free ?: "?",
+            "flood-sync muet depuis " + ago(g.received, now).removePrefix("il y a ") +
+                (if (free != null) " : dernier relevé" else ""), modifier, s.warn)
+        g.state == null -> StatCard("Seedbox", R.drawable.ic_disk, free ?: "…", "garde-fou pas encore vérifié", modifier, muted)
+        g.state == "disabled" -> StatCard(
+            "Seedbox", R.drawable.ic_disk, free ?: "garde-fou off",
+            if (free != null) "garde-fou off · ${g.detail}" else g.detail, modifier, muted,
+        )
+        g.state != "ok" -> StatCard(
+            "Seedbox", R.drawable.ic_disk, free ?: "non protégée",
+            "non protégée : garde-fou arrêté, voir l'alerte", modifier, s.bad,
+        )
         else -> StatCard(
-            "Seedbox", R.drawable.ic_disk, g.minFreeGb?.let { num(it) + " Go libres" } ?: "—",
+            "Seedbox", R.drawable.ic_disk, free ?: "—",
             (if (g.waiting.isNotEmpty()) "${g.waiting.size} en attente de place" else "rien en attente") +
                 (g.marginGb?.let { " · marge ${num(it)} Go" } ?: ""),
             modifier, s.ok,
@@ -389,6 +399,55 @@ private fun RhythmCard(s: Settings, onInterval: (Double?) -> Unit, modifier: Mod
                 "Plus de requêtes aux trackers : surveiller le journal.", style = MaterialTheme.typography.bodySmall,
                 color = LocalStatus.current.warn,
             )
+        }
+    }
+}
+
+/** Largest release kept, in % of the current size (lower: fewer replacements, bigger gains). */
+@Composable
+private fun RatioCard(s: Settings, onRatio: (Int?) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val cur = Math.round(s.ratio * 100).toInt()
+    val opts = (listOf(30, 40, 50, 55, 60, 65, 70, 75, 80).filter { it in s.ratioLo..s.ratioHi } + cur).distinct().sorted()
+    StatCard("Taille maximale", R.drawable.ic_trend_down, "", null, modifier) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { open = true },
+            ) {
+                Row(
+                    Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "$cur %", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Ico(R.drawable.ic_chev, Modifier.padding(start = 4.dp).size(18.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                opts.forEach { p ->
+                    DropdownMenuItem(
+                        text = { Text("$p %", fontWeight = if (p == cur) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { open = false; if (p != cur) onRatio(p) },
+                        trailingIcon = { if (p == cur) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
+        val note = MaterialTheme.colorScheme.onSurfaceVariant
+        if (s.ratioOverridden) {
+            Text(
+                "choisi ici (.env : ${Math.round(s.ratioEnv * 100)} %)",
+                style = MaterialTheme.typography.bodySmall, color = note,
+            )
+            Text(
+                "Rétablir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onRatio(null) }.padding(vertical = 2.dp),
+            )
+        } else {
+            Text("de la taille actuelle, au plus · valeur du .env", style = MaterialTheme.typography.bodySmall, color = note)
         }
     }
 }

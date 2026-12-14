@@ -23,6 +23,8 @@ SLIM_INTERVAL = float(env("DELEST_INTERVAL_MINUTES", "30") or 30) * 60
 SLIM_INTERVAL_ENV = SLIM_INTERVAL      # valeur du .env ; la page peut la remplacer
 SLIM_INTERVAL_BOUNDS = (5, 720)        # minutes acceptées depuis Délest
 SLIM_RATIO = float(env("DELEST_RATIO", "0.6") or 0.6)          # nouvelle taille <= 60 %
+SLIM_RATIO_ENV = SLIM_RATIO            # valeur du .env ; la page peut la remplacer
+SLIM_RATIO_BOUNDS = (20, 90)           # pourcentages acceptés depuis Délest
 SLIM_RECHECK_DAYS = float(env("DELEST_RECHECK_DAYS", "14") or 14)
 SLIM_SEASON_MIN_AGE_DAYS = float(env("DELEST_SEASON_MIN_AGE_DAYS", "14") or 14)
 SLIM_MAX_PENDING = int(env("DELEST_MAX_PENDING", "3") or 3)

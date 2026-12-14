@@ -15,8 +15,9 @@ par-dessus l'ancien fichier.
   (director's cut, extended… lus dans le nom, et durée réelle comparée à TMDb
   pour un fichier au nom muet), jamais plus courte. Score à moins de 400 de
   l'actuel, sinon Radarr/Sonarr reprendraient l'ancienne release.
-- **Au plus `DELEST_RATIO`** de la taille actuelle (60 % par défaut), et
-  jamais sous le plancher de taille de la qualité.
+- **Au plus `DELEST_RATIO`** de la taille actuelle (60 % par défaut, réglable
+  aussi dans la page et l'appli, de 20 à 90 %), et jamais sous le plancher de
+  taille de la qualité.
 - **Prudent avec les indexeurs** : en pause tant qu'un indexeur est en échec
   (santé Radarr/Sonarr), un titre dont la recherche échoue est mis de côté
   24 h, une seule alerte par souci. Animes exclus avec Sonarr v4 (il cherche
@@ -81,19 +82,27 @@ ce qui manquait (« audio fr », « sous-titres en »…).
 
 Sur `DELEST_PORT` (8098) : titres vérifiés et pourquoi rien n'a été pris,
 release par release, file d'attente, remplacements en cours, exclus,
-journal, état de la seedbox (avec le hook). Réglages : le rythme, et les
+journal, état de la seedbox (avec le hook ; le dernier relevé est gardé
+d'un redémarrage à l'autre). Réglages : le rythme, la taille maximale, les
 sous-titres exigés, et les titres exclus à la main (un film, ou une série
 entière depuis l'une de ses saisons, rétablissables dans « Exclus »).
 
+**Revérifier** : le bouton « revérifier » d'un titre déjà vérifié (ou « en
+premier » dans la file) le remet en tête de file : Délest le vérifie au
+prochain tour de son genre, avec ses règles habituelles. Il peut aussi
+retenter les releases déjà écartées pour leurs langues (après avoir assoupli
+les sous-titres exigés, par exemple), revérifiées à l'import.
+
 **Rechercher à la main** : le bouton « rechercher » d'un titre (vérifiés,
-file d'attente) interroge les indexeurs et liste toutes les releases
-trouvées, chacune avec l'étape où Délest s'arrêterait et pourquoi (« contenu
-perdu : sans VF », « résolution plus basse »…), celle qu'il prendrait seul,
-et celles déjà écartées pour leurs langues. « Prendre » télécharge celle
-choisie, même si Délest ne l'aurait pas prise, à condition qu'elle soit plus
-légère que l'actuelle (et, pour une saison, un pack de cette saison) ; elle
-arrive et remplace l'ancien fichier comme les autres, langues vérifiées à
-l'import. Une à la fois par titre.
+file d'attente) interroge les indexeurs et liste les releases qui gardent ce
+que l'actuelle a (pack de la saison, même résolution ou mieux, même contenu,
+même version), chacune avec l'étape où Délest s'arrêterait et pourquoi,
+celle qu'il prendrait seul, et celles déjà écartées pour leurs langues ; les
+autres sont repliées, jamais proposées. « Prendre » télécharge celle
+choisie, même si Délest ne l'aurait pas prise (score, taille exacte), à
+condition qu'elle soit plus légère que l'actuelle ; elle arrive et remplace
+l'ancien fichier comme les autres, langues vérifiées à l'import. Une à la
+fois par titre.
 
 **Dossiers non suivis** : l'onglet « Non suivis » liste les dossiers des
 dossiers racines de Radarr/Sonarr qu'aucun des deux ne suit (déposés à la

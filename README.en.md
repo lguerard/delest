@@ -16,8 +16,9 @@ old file.
   name, and the real runtime compared with TMDb for a file whose name says
   nothing), never shorter. Custom format score within 400 of the current one,
   otherwise Radarr/Sonarr would grab the old release back.
-- **At most `DELEST_RATIO`** of the current size (60 % by default), and never
-  below the quality's minimum size.
+- **At most `DELEST_RATIO`** of the current size (60 % by default, also set
+  from the page and the app, 20 to 90 %), and never below the quality's
+  minimum size.
 - **Gentle with indexers**: paused while an indexer is failing (Radarr/Sonarr
   health), a title whose search fails is set aside for 24 h, one alert per
   problem. Anime is skipped with Sonarr v4 (it searches an anime season
@@ -83,18 +84,26 @@ again, the title is set aside for 24 h, and the log says what was missing
 
 On `DELEST_PORT` (8098): titles checked and why nothing was taken, release by
 release, the queue, replacements in flight, excluded titles, the log, and the
-seedbox state (with the hook). Settings: the pace, the subtitles required, and
-titles excluded by hand (a movie, or a whole series from one of its seasons,
+seedbox state (with the hook; the last reading is kept across restarts).
+Settings: the pace, the largest size, the subtitles required, and titles
+excluded by hand (a movie, or a whole series from one of its seasons,
 restorable from "Exclus"). The page is in French.
 
+**Check again**: a checked title's "revérifier" button ("en premier" in the
+queue) puts it first in line: Délest checks it at the next turn of its kind,
+with its usual rules. It can also retry the releases already rejected for
+their languages (after relaxing the subtitles required, say), checked again
+on import.
+
 **Search by hand**: a title's "rechercher" button (checked titles, queue) asks
-the indexers and lists every release found, each with the step where Délest
-would stop and why ("contenu perdu : sans VF", "résolution plus basse"…), the
-one it would take itself, and those already rejected for their languages.
-"Prendre" downloads the chosen one, even one Délest would not have taken,
-as long as it is lighter than the current file (and, for a season, a pack of
-that season); it arrives and replaces the old file like the others, languages
-checked on import. One at a time per title.
+the indexers and lists the releases that keep what the current file has
+(season pack, same resolution or better, same content, same version), each
+with the step where Délest would stop and why, the one it would take itself,
+and those already rejected for their languages; the others are folded away,
+never offered. "Prendre" downloads the chosen one, even one Délest would not
+have taken (score, exact size), as long as it is lighter than the current
+file; it arrives and replaces the old file like the others, languages checked
+on import. One at a time per title.
 
 **Unmanaged folders**: the "Non suivis" tab lists the folders in the
 Radarr/Sonarr root folders that neither of them tracks (dropped there by hand,

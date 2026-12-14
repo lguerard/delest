@@ -41,6 +41,8 @@ data class Settings(
     /** Subtitles required on import: "fr", "*" (all of the old file's), "" (none). */
     val subtitles: String = "fr", val subtitlesEnv: String = "fr", val subtitlesOverridden: Boolean = false,
     val checkLanguages: Boolean = true,
+    /** Largest release kept, as a share of the current size; the .env value; bounds in %. */
+    val ratioEnv: Double = 0.6, val ratioOverridden: Boolean = false, val ratioLo: Int = 20, val ratioHi: Int = 90,
 )
 
 data class Status(
@@ -69,6 +71,8 @@ data class Item(
     val size: Double = 0.0, val slug: String? = null, val poster: String? = null,
     val rank: Int? = null, val checkedAt: Double? = null, val handExcluded: Boolean = false,
     val excludeKey: String? = null, val excludeLabel: String? = null,
+    /** Put first in line by hand; releases rejected after download (languages). */
+    val soon: Boolean = false, val rejected: Int = 0,
     // From the history (titles):
     val result: String? = null, val at: Double? = null, val before: Double? = null,
     val after: Double? = null, val release: String? = null, val explain: Explain? = null,
@@ -181,6 +185,8 @@ data class Overview(
                 subtitles = s.raw("subtitles") ?: "fr", subtitlesEnv = s.raw("subtitles_env") ?: "fr",
                 subtitlesOverridden = s.bool("subtitles_overridden"),
                 checkLanguages = !s.has("check_languages") || s.isNull("check_languages") || s.optBoolean("check_languages"),
+                ratioEnv = s.dbl("ratio_env") ?: s.dbl("ratio") ?: 0.6, ratioOverridden = s.bool("ratio_overridden"),
+                ratioLo = s.arr("ratio_bounds")?.optInt(0, 20) ?: 20, ratioHi = s.arr("ratio_bounds")?.optInt(1, 90) ?: 90,
             )
             val st = j.obj("status") ?: JSONObject()
             val status = Status(
@@ -234,7 +240,8 @@ data class Overview(
                 size = o.dbl("size") ?: 0.0, slug = o.str("slug"), poster = o.str("poster"),
                 rank = o.dbl("rank")?.toInt(), checkedAt = o.dbl("checked_at"),
                 handExcluded = o.bool("hand_excluded"), excludeKey = o.str("exclude_key"),
-                excludeLabel = o.str("exclude_label"), result = o.str("result"), at = o.dbl("at"),
+                excludeLabel = o.str("exclude_label"), soon = o.bool("soon"),
+                rejected = (o.dbl("rejected") ?: 0.0).toInt(), result = o.str("result"), at = o.dbl("at"),
                 before = o.dbl("before"), after = o.dbl("after"), release = o.str("release"),
                 explain = o.obj("explain")?.let(::explain), since = o.dbl("since"), title = o.str("title"),
             )
@@ -270,7 +277,9 @@ data class SearchRel(
     val guid: String, val title: String, val indexer: String?, val size: Double, val score: Double,
     val resolution: Int?, val formats: List<String>, val languages: List<String>, val seeders: Int?,
     val stage: Int, val step: String, val why: String,
-    /** Lighter than the current file, of the right season, not refused for a blocking reason. */
+    /** Keeps what the current file has: resolution, content, version (and the right season pack). */
+    val match: Boolean,
+    /** Matches, and is lighter than the current file. */
     val pickable: Boolean,
     /** The one Délest would take on its own. */
     val auto: Boolean,
@@ -297,6 +306,7 @@ data class SearchState(
                         formats = it.arr("formats").strings(), languages = it.arr("languages").strings(),
                         seeders = it.dbl("seeders")?.toInt(), stage = (it.dbl("stage") ?: 0.0).toInt(),
                         step = it.str("step") ?: "", why = it.str("why") ?: "",
+                        match = !it.has("match") || it.optBoolean("match", true),
                         pickable = it.bool("pickable"), auto = it.bool("auto"),
                         rejectedBefore = it.bool("rejected_before"),
                     )
