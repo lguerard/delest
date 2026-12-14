@@ -57,8 +57,8 @@ qu'une fois.
 
 Le nom d'une release ne dit pas tout : avant d'importer, Délest **lit les
 pistes du fichier téléchargé** (Matroska et MP4, sans outil externe). Il doit
-garder toutes les langues audio et toutes les langues de sous-titres intégrés
-de l'actuel (lues par Radarr/Sonarr ; pour une saison, celles que tous ses
+garder toutes les langues audio de l'actuel et ses sous-titres intégrés
+**français** (lus par Radarr/Sonarr ; pour une saison, ceux que tous ses
 épisodes ont). Sinon il est **écarté** : l'ancien fichier reste, la release
 n'est plus jamais reprise, le titre est mis de côté 24 h, et le journal dit
 ce qui manquait (« audio fr », « sous-titres en »…).
@@ -68,6 +68,9 @@ ce qui manquait (« audio fr », « sous-titres en »…).
   importé, une alerte par jour, le remplacement reste attendu.
 - Un format illisible (AVI…) est écarté : rien ne prouve qu'il garde les
   langues.
+- Sous-titres exigés : `DELEST_SUBTITLE_LANGUAGES` (`fr` par défaut ; `*`
+  tous ceux de l'actuel ; vide aucun ; ou une liste, `fr,en`), réglable
+  aussi dans la page (carte « Sous-titres exigés »).
 - `DELEST_LANGUAGES=fr,en` ne garde que ces langues-là (un sous-titre
   japonais de l'ancien fichier n'est alors plus exigé). Les sous-titres
   externes (`.srt`) restent à Bazarr.
@@ -79,8 +82,18 @@ ce qui manquait (« audio fr », « sous-titres en »…).
 Sur `DELEST_PORT` (8098) : titres vérifiés et pourquoi rien n'a été pris,
 release par release, file d'attente, remplacements en cours, exclus,
 journal, état de la seedbox (avec le hook). Réglages : le rythme, et les
-titres exclus à la main (un film, ou une série entière depuis l'une de ses
-saisons, rétablissables dans « Exclus »).
+sous-titres exigés, et les titres exclus à la main (un film, ou une série
+entière depuis l'une de ses saisons, rétablissables dans « Exclus »).
+
+**Rechercher à la main** : le bouton « rechercher » d'un titre (vérifiés,
+file d'attente) interroge les indexeurs et liste toutes les releases
+trouvées, chacune avec l'étape où Délest s'arrêterait et pourquoi (« contenu
+perdu : sans VF », « résolution plus basse »…), celle qu'il prendrait seul,
+et celles déjà écartées pour leurs langues. « Prendre » télécharge celle
+choisie, même si Délest ne l'aurait pas prise, à condition qu'elle soit plus
+légère que l'actuelle (et, pour une saison, un pack de cette saison) ; elle
+arrive et remplace l'ancien fichier comme les autres, langues vérifiées à
+l'import. Une à la fois par titre.
 
 **Dossiers non suivis** : l'onglet « Non suivis » liste les dossiers des
 dossiers racines de Radarr/Sonarr qu'aucun des deux ne suit (déposés à la
@@ -170,6 +183,7 @@ services:
 | `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |
 | `DELEST_CHECK_LANGUAGES` | `true` | lire les pistes avant d'importer ; `false` = ne pas vérifier les langues |
 | `DELEST_LANGUAGES` | | langues à garder (`fr,en`) ; vide = toutes celles de l'actuel |
+| `DELEST_SUBTITLE_LANGUAGES` | `fr` | sous-titres exigés, parmi ceux de l'actuel : `fr,en`, `*` tous, vide aucun (la page peut le changer) |
 | `DELEST_CONFIG_DIR` | `/config` | état, historique, réglages, exclus |
 | `DELEST_LEGACY_DIR` | | état à reprendre une fois (celui de l'allègement de flood-sync) |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | notifications ntfy ; sujet vide = aucune |
@@ -183,6 +197,7 @@ services:
 | `state` | réglages, état, exclus, historique |
 | `rules` | quels titres vérifier, quelle release garde le même contenu |
 | `engine` | vérification d'un titre : recherche, grab, alertes, rythme |
+| `manual` | recherche lancée à la main, release choisie |
 | `importer` | imports (hook, file d'attente), reprise d'un ancien état |
 | `hooks` | serveur du hook, état de seedbox-guard reçu |
 | `web` | la page et son API (`ui.html`) |

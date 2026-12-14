@@ -17,6 +17,10 @@ from .common import env
 # disparaître.
 SLIM_LANGUAGES = {c.strip().lower() for c in env("DELEST_LANGUAGES", "").split(",") if c.strip()}
 SLIM_CHECK_LANGUAGES = env("DELEST_CHECK_LANGUAGES", "true").lower() in ("1", "true", "yes")
+# Sous-titres exigés (parmi ceux de l'ancien fichier) : « fr » par défaut,
+# « * » tous, vide aucun. La page peut le changer (voir slim_set_subtitles).
+SLIM_SUBTITLES_ENV = env("DELEST_SUBTITLE_LANGUAGES", "fr")
+SLIM_SUBTITLES = SLIM_SUBTITLES_ENV
 
 # ISO 639-2 (B et T), ISO 639-1 et noms courants -> ISO 639-1.
 _LANG_GROUPS = {
@@ -100,11 +104,41 @@ def lang_set(values) -> Set[str]:
     return {c for c in (lang_code(v) for v in values or []) if c}
 
 
+def subtitle_rule(spec: Optional[str]) -> Optional[Set[str]]:
+    """Pure : « fr,en » -> {"fr", "en"} ; « * » -> None (tous) ; vide -> set() (aucun).
+
+    Raises
+    ------
+    ValueError
+        Une langue inconnue.
+    """
+    v = (spec or "").strip().lower()
+    if v in ("*", "all", "toutes", "tous"):
+        return None
+    if v in ("", "-", "none", "aucune", "aucun"):
+        return set()
+    out = set()
+    for part in v.replace(";", ",").replace(" ", ",").split(","):
+        if part:
+            code = lang_code(part)
+            if not code:
+                raise ValueError(f"langue inconnue : {part}")
+            out.add(code)
+    return out
+
+
+def subtitle_spec(spec: Optional[str]) -> str:
+    """Pure : forme normale d'un réglage de sous-titres (« * », « » ou « en,fr »)."""
+    rule = subtitle_rule(spec)
+    return "*" if rule is None else ",".join(sorted(rule))
+
+
 def slim_langs_needed(files: Iterable[Dict]) -> Dict[str, Set[str]]:
     """Pure : langues audio et sous-titres de TOUS les fichiers actuels (``mediaInfo``).
 
     Un fichier sans ``mediaInfo`` (pas encore analysé par l'*arr) ne compte
-    pas. Restreint à ``DELEST_LANGUAGES`` quand ce réglage est donné.
+    pas. Restreint à ``DELEST_LANGUAGES`` quand ce réglage est donné ; les
+    sous-titres, en plus, à ceux du réglage des sous-titres (``SLIM_SUBTITLES``).
     """
     audio: Optional[Set[str]] = None
     subs: Optional[Set[str]] = None
@@ -119,6 +153,12 @@ def slim_langs_needed(files: Iterable[Dict]) -> Dict[str, Set[str]]:
     if SLIM_LANGUAGES:                         # « fra », « French » ou « fr » : fr
         keep = {lang_code(c) or c for c in SLIM_LANGUAGES}
         audio, subs = audio & keep, subs & keep
+    try:
+        sub_rule = subtitle_rule(SLIM_SUBTITLES)
+    except ValueError:                         # réglage illisible : tous, par prudence
+        sub_rule = None
+    if sub_rule is not None:
+        subs = subs & sub_rule
     return {"audio": audio, "subs": subs}
 
 

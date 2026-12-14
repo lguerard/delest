@@ -64,3 +64,11 @@ private val CF_LABELS = mapOf("Language: Original + French" to "VF", "Special Ed
 
 fun formats(list: List<String>): List<String> =
     list.filter { it != "2160p" && it != "1080p" }.map { CF_LABELS[it] ?: it }
+
+/** "fr" -> "Français", "*" -> "Tous", "" -> "Aucun" (subtitles required on import). */
+fun subsLabel(spec: String): String = when (spec) {
+    "fr" -> "Français"
+    "*" -> "Tous"
+    "" -> "Aucun"
+    else -> spec
+}

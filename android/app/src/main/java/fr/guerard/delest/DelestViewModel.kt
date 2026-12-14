@@ -100,6 +100,48 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setSubtitles(spec: String?) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.setSubtitles(spec)
+                _state.update {
+                    it.copy(message = "Sous-titres exigés : " + if (spec == null) "valeur du .env" else subsLabel(spec).lowercase())
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Réglage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
+    private fun need(): Api = api() ?: throw ApiError("pas de serveur")
+
+    /** A recent search of this title is shown as is; otherwise a new one starts. */
+    suspend fun searchOpen(key: String): SearchState {
+        val api = need()
+        val cur = api.searchGet(key)
+        val recent = cur.state == "done" && cur.grabbed == null && (cur.done ?: 0.0) > nowSec() - 600
+        return if (cur.state == "running" || recent) cur else api.searchStart(key)
+    }
+
+    suspend fun searchStart(key: String): SearchState = need().searchStart(key)
+
+    suspend fun searchGet(key: String): SearchState = need().searchGet(key)
+
+    /** true once grabbed: the replacement is then in flight. */
+    suspend fun grab(key: String, rel: SearchRel): Boolean = try {
+        val (title, tracked) = need().grab(key, rel.guid)
+        _state.update {
+            it.copy(message = "Téléchargement lancé : $title" + if (tracked) "" else " (import non suivi par Délest)")
+        }
+        load(true)
+        true
+    } catch (e: Exception) {
+        _state.update { it.copy(message = "Refusé : " + friendly(e)) }
+        false
+    }
+
     /** Looks a folder up; the error, if any, goes back to the screen. */
     suspend fun unmanagedLookup(item: UmItem, term: String?): UmLookup =
         (api() ?: throw ApiError("pas de serveur")).unmanagedLookup(item.kind, item.path, term)

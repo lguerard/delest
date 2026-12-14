@@ -19,11 +19,14 @@ from .rules import (
     _resolution, slim_floors, slim_movie_status, _slim_poster,
     slim_season_status,
 )
-from .engine import slim_set_interval, _slim_settings_file, slim_sonarr_v5
+from . import manual, media
+from .engine import (_slim_check_minutes, slim_set_interval, slim_set_subtitles,
+                     _slim_settings_read, slim_sonarr_v5)
 from .hooks import guard_feed_snapshot
 from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
 
 UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
+POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab") + UNMANAGED_ROUTES
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -88,7 +91,10 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "settings": {"enabled": state.SLIM_ENABLED, "ratio": SLIM_RATIO,
                      "interval_min": state.SLIM_INTERVAL / 60, "interval_env_min": SLIM_INTERVAL_ENV / 60,
                      "interval_overridden": state.SLIM_INTERVAL != SLIM_INTERVAL_ENV
-                     or _slim_settings_file().exists(),
+                     or "interval_min" in _settings_saved(),
+                     "subtitles": media.SLIM_SUBTITLES, "subtitles_env": media.SLIM_SUBTITLES_ENV,
+                     "subtitles_overridden": "subtitle_languages" in _settings_saved(),
+                     "check_languages": media.SLIM_CHECK_LANGUAGES,
                      "interval_bounds": list(SLIM_INTERVAL_BOUNDS),
                      "recheck_days": SLIM_RECHECK_DAYS,
                      "max_pending": SLIM_MAX_PENDING, "season_min_age_days": SLIM_SEASON_MIN_AGE_DAYS,
@@ -110,6 +116,13 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
     return data
 
 
+def _settings_saved() -> Dict:
+    try:
+        return _slim_settings_read()
+    except Exception:
+        return {}
+
+
 # Page de l'interface : tout le contenu venu des *arr/indexeurs y est inséré
 # en texte (textContent), jamais en HTML.
 SLIM_UI_HTML = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
@@ -117,7 +130,9 @@ SLIM_UI_HTML = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
 
 def slim_ui_server(port: int):
     """Serveur HTTP de Délest : / et /api/slim en lecture, /api/settings pour le
-    rythme, /api/exclude pour exclure ou rétablir un film ou une série."""
+    rythme et les sous-titres exigés, /api/exclude pour exclure ou rétablir un
+    film ou une série, /api/search et /api/grab pour chercher un titre à la
+    main et prendre l'une de ses releases."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
@@ -146,6 +161,15 @@ def slim_ui_server(port: int):
             path, _, query = self.path.partition("?")
             if path in ("/", "/index.html"):
                 self._send(200, SLIM_UI_HTML.encode(), "text/html; charset=utf-8")
+            elif path == "/api/search":
+                from urllib.parse import parse_qs
+                try:
+                    body = manual.search_get((parse_qs(query).get("key") or [""])[0])
+                    code = 200
+                except ValueError as exc:
+                    body, code = {"error": str(exc)}, 400
+                self._send(code, json.dumps(body, ensure_ascii=False).encode(),
+                           "application/json; charset=utf-8")
             elif path == "/api/slim":
                 try:
                     data = dict(slim_overview(refresh="refresh=1" in query.split("&")))
@@ -161,14 +185,14 @@ def slim_ui_server(port: int):
         do_HEAD = do_GET
 
         def do_POST(self):  # noqa: N802
-            """Le rythme (/api/settings) et les exclusions (/api/exclude).
+            """Réglages, exclusions, recherche et grab à la main.
             Protégés contre les requêtes envoyées par un autre site (CSRF) :
             JSON obligatoire (le navigateur ne l'envoie pas d'ailleurs sans
             pré-vérification, refusée ici) et origine égale à la page."""
             reply = lambda code, obj: self._send(code, json.dumps(obj, ensure_ascii=False).encode(),
                                                  "application/json; charset=utf-8")
             route = self.path.partition("?")[0]
-            if route not in ("/api/settings", "/api/exclude") and route not in UNMANAGED_ROUTES:
+            if route not in POST_ROUTES:
                 return self._send(404, b"not found", "text/plain; charset=utf-8")
             origin, host = self.headers.get("Origin"), self.headers.get("Host") or ""
             if (origin and origin not in (f"http://{host}", f"https://{host}")) or \
@@ -178,7 +202,7 @@ def slim_ui_server(port: int):
                 return reply(415, {"error": "JSON attendu"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
-                if not 0 < length <= (4096 if route in UNMANAGED_ROUTES else 1024):
+                if not 0 < length <= (4096 if route in UNMANAGED_ROUTES + ("/api/grab",) else 1024):
                     raise ValueError("requête vide ou trop longue")
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
@@ -191,6 +215,10 @@ def slim_ui_server(port: int):
                                                       body.get("id"), body.get("profile")))
                 if route == "/api/unmanaged/hide":
                     return reply(200, {"changed": unmanaged_hide(body.get("path"), body.get("hidden"))})
+                if route == "/api/search":
+                    return reply(200, manual.search_start(body.get("key")))
+                if route == "/api/grab":
+                    return reply(200, manual.grab(body.get("key"), body.get("guid")))
                 if route == "/api/exclude":
                     if not isinstance(body.get("excluded"), bool):
                         raise ValueError("excluded (true/false) attendu")
@@ -198,14 +226,28 @@ def slim_ui_server(port: int):
                                                 body.get("label") or "")
                     return reply(200, {"key": body["key"], "excluded": body["excluded"],
                                        "changed": changed})
-                if "interval_min" not in body:
-                    raise ValueError("interval_min attendu")
-                slim_set_interval(body["interval_min"])
+                if not {"interval_min", "subtitle_languages"} & set(body):
+                    raise ValueError("interval_min ou subtitle_languages attendu")
+                # tout vérifié avant d'appliquer : un refus ne change rien
+                if body.get("interval_min") is not None:
+                    _slim_check_minutes(body["interval_min"])
+                subs = body.get("subtitle_languages")
+                if subs is not None:
+                    if not isinstance(subs, str) or len(subs) > 100:
+                        raise ValueError("langues des sous-titres : texte attendu (ex. fr, * ou vide)")
+                    media.subtitle_spec(subs)
+                if "interval_min" in body:
+                    slim_set_interval(body["interval_min"])
+                if "subtitle_languages" in body:
+                    slim_set_subtitles(subs)
             except ValueError as exc:      # JSONDecodeError en hérite
                 return reply(400, {"error": str(exc)})
             except Exception as exc:
                 return reply(500, {"error": str(exc)})
-            reply(200, {"interval_min": state.SLIM_INTERVAL / 60})
+            out = {"interval_min": state.SLIM_INTERVAL / 60}
+            if "subtitle_languages" in body:
+                out["subtitle_languages"] = media.SLIM_SUBTITLES
+            reply(200, out)
 
         def log_message(self, *args):     # pas de journal par requête
             pass

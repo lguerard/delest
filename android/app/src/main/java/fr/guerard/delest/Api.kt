@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 
 /** An error the server explained ({"error": ...}) or an HTTP status. */
@@ -30,6 +31,27 @@ class Api(private val base: String) {
     suspend fun setInterval(minutes: Double?) = withContext(Dispatchers.IO) {
         call("POST", "/api/settings", JSONObject().put("interval_min", minutes ?: JSONObject.NULL))
         Unit
+    }
+
+    /** Subtitles required on import ("fr", "*", ""); null puts back the .env value. */
+    suspend fun setSubtitles(spec: String?) = withContext(Dispatchers.IO) {
+        call("POST", "/api/settings", JSONObject().put("subtitle_languages", spec ?: JSONObject.NULL))
+        Unit
+    }
+
+    /** Starts a search of a title by hand (it runs on the server, up to 5 min). */
+    suspend fun searchStart(key: String): SearchState = withContext(Dispatchers.IO) {
+        SearchState.parse(call("POST", "/api/search", JSONObject().put("key", key)))
+    }
+
+    suspend fun searchGet(key: String): SearchState = withContext(Dispatchers.IO) {
+        SearchState.parse(call("GET", "/api/search?key=" + URLEncoder.encode(key, "UTF-8"), null))
+    }
+
+    /** Takes a release of that search; returns its title and whether Délest tracks it. */
+    suspend fun grab(key: String, guid: String): Pair<String, Boolean> = withContext(Dispatchers.IO) {
+        val r = JSONObject(call("POST", "/api/grab", JSONObject().put("key", key).put("guid", guid)))
+        r.optString("title") to r.optBoolean("tracked")
     }
 
     suspend fun unmanagedLookup(kind: String, path: String, term: String?): UmLookup = withContext(Dispatchers.IO) {

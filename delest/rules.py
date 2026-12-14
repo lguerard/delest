@@ -415,3 +415,42 @@ def slim_why_not(releases: list, files: list, season: Optional[int] = None,
     pct = light["size"] / size_now if size_now else 0
     return (f"la plus légère au même contenu fait {fmt_size(light['size'])} "
             f"({pct:.0%} de l'actuel), il faut <= {SLIM_RATIO:.0%}")
+
+
+def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
+                     content: Optional[Set[str]] = None, runtime: Optional[float] = None,
+                     rejected=None, limit: int = 80) -> list:
+    """Pure : les releases d'une recherche lancée à la main, pour en choisir une.
+
+    Chacune avec l'étape où Délest s'arrêterait et sa raison. ``pickable`` :
+    un pack de la bonne saison (ou un film) que l'*arr n'a pas refusé pour
+    une raison bloquante, plus léger que l'actuel ; le reste (résolution,
+    contenu, score...) est le choix de l'utilisateur. Une release déjà
+    écartée après téléchargement (``rejected``) reste proposée : les langues
+    sont de toute façon vérifiées à l'import. ``auto`` : celle que Délest
+    prendrait seul.
+    """
+    ctx = _slim_context(releases, files, season, content, runtime)
+    if not ctx:
+        return []
+    rejected = set(rejected or ())
+    auto = slim_pick(slim_mark_rejected(releases, rejected), files, season, content, runtime)
+    rows = []
+    for r in releases:
+        stage, why = _slim_verdict(r, ctx, SLIM_RATIO)
+        size = r.get("size") or 0
+        light = 0 < size < ctx["size_now"]
+        rows.append({
+            "guid": r.get("guid"), "title": r.get("title"), "indexer": r.get("indexer"),
+            "size": size, "score": r.get("customFormatScore") or 0, "resolution": _resolution(r),
+            "formats": sorted(_cf_names(r)),
+            "languages": [x.get("name") for x in r.get("languages") or []
+                          if isinstance(x, dict) and x.get("name")],
+            "protocol": r.get("protocol"), "seeders": r.get("seeders"), "age": r.get("age"),
+            "stage": stage, "step": SLIM_STAGES[stage],
+            "why": why or ("" if light else "pas plus légère que l'actuelle"),
+            "pickable": bool(r.get("guid") and r.get("indexerId") is not None
+                             and stage >= 3 and light),
+            "auto": auto is r, "rejected_before": r.get("title") in rejected})
+    rows.sort(key=lambda x: (not x["pickable"], -x["stage"], x["size"]))
+    return rows[:limit]

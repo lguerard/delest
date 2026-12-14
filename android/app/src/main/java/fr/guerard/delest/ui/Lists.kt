@@ -100,6 +100,7 @@ fun CheckedCard(t: Item, d: Overview, now: Double, onExclude: (Item, Boolean) ->
                         TitleText(t)
                         KindTag(t.kind)
                     }
+                    SearchButton(t)
                     ExcludeButton(t, onExclude, compact = true)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -218,6 +219,7 @@ private fun QueueRow(r: Item, maxW: Double, now: Double, onExclude: (Item, Boole
                 }
             }
             Text(bytes(r.size), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            SearchButton(r)
             ExcludeButton(r, onExclude, compact = true)
         }
     }

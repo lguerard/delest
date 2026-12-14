@@ -10,6 +10,8 @@ import org.json.JSONObject
 private fun JSONObject.str(k: String): String? =
     if (has(k) && !isNull(k)) optString(k).takeIf { it.isNotEmpty() } else null
 
+private fun JSONObject.raw(k: String): String? = if (has(k) && !isNull(k)) optString(k) else null
+
 private fun JSONObject.dbl(k: String): Double? =
     if (has(k) && !isNull(k)) optDouble(k).takeIf { !it.isNaN() } else null
 
@@ -36,6 +38,9 @@ fun kindOf(key: String): String = if (key.startsWith("movie:")) "movie" else "se
 data class Settings(
     val enabled: Boolean, val ratio: Double, val intervalMin: Double, val intervalEnvMin: Double,
     val overridden: Boolean, val lo: Double, val hi: Double, val recheckDays: Double, val maxPending: Int,
+    /** Subtitles required on import: "fr", "*" (all of the old file's), "" (none). */
+    val subtitles: String = "fr", val subtitlesEnv: String = "fr", val subtitlesOverridden: Boolean = false,
+    val checkLanguages: Boolean = true,
 )
 
 data class Status(
@@ -172,6 +177,10 @@ data class Overview(
                 hi = bounds?.optDouble(1)?.takeIf { !it.isNaN() } ?: 720.0,
                 recheckDays = s.dbl("recheck_days") ?: 30.0,
                 maxPending = (s.dbl("max_pending") ?: 3.0).toInt(),
+                // "" (none) is a value here: not read with str(), which drops it.
+                subtitles = s.raw("subtitles") ?: "fr", subtitlesEnv = s.raw("subtitles_env") ?: "fr",
+                subtitlesOverridden = s.bool("subtitles_overridden"),
+                checkLanguages = !s.has("check_languages") || s.isNull("check_languages") || s.optBoolean("check_languages"),
             )
             val st = j.obj("status") ?: JSONObject()
             val status = Status(
@@ -251,6 +260,48 @@ data class Overview(
                         stage = (it.dbl("stage") ?: 0.0).toInt(),
                     )
                 },
+            )
+        }
+    }
+}
+
+/** A release found by a search started by hand (GET /api/search, delest/rules.py slim_search_rows). */
+data class SearchRel(
+    val guid: String, val title: String, val indexer: String?, val size: Double, val score: Double,
+    val resolution: Int?, val formats: List<String>, val languages: List<String>, val seeders: Int?,
+    val stage: Int, val step: String, val why: String,
+    /** Lighter than the current file, of the right season, not refused for a blocking reason. */
+    val pickable: Boolean,
+    /** The one Délest would take on its own. */
+    val auto: Boolean,
+    /** Already rejected once for its languages (proposed again: they are checked on import). */
+    val rejectedBefore: Boolean,
+)
+
+/** A search started by hand; state is none, running, done or error. */
+data class SearchState(
+    val key: String, val state: String, val label: String?, val before: Double, val seen: Int,
+    val rows: List<SearchRel>, val error: String?, val done: Double?, val grabbed: String?,
+) {
+    companion object {
+        fun parse(text: String): SearchState {
+            val j = JSONObject(text)
+            return SearchState(
+                key = j.str("key") ?: "", state = j.str("state") ?: "none", label = j.str("label"),
+                before = j.dbl("before") ?: 0.0, seen = (j.dbl("seen") ?: 0.0).toInt(),
+                rows = j.arr("rows").objects().map {
+                    SearchRel(
+                        guid = it.str("guid") ?: "", title = it.str("title") ?: "", indexer = it.str("indexer"),
+                        size = it.dbl("size") ?: 0.0, score = it.dbl("score") ?: 0.0,
+                        resolution = it.dbl("resolution")?.toInt()?.takeIf { r -> r > 0 },
+                        formats = it.arr("formats").strings(), languages = it.arr("languages").strings(),
+                        seeders = it.dbl("seeders")?.toInt(), stage = (it.dbl("stage") ?: 0.0).toInt(),
+                        step = it.str("step") ?: "", why = it.str("why") ?: "",
+                        pickable = it.bool("pickable"), auto = it.bool("auto"),
+                        rejectedBefore = it.bool("rejected_before"),
+                    )
+                },
+                error = j.str("error"), done = j.dbl("done"), grabbed = j.str("grabbed"),
             )
         }
     }
