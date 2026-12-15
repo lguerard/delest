@@ -135,7 +135,10 @@ def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float]
     runtime = s.get("runtime") or 0
     n = season.get("seasonNumber") or 0
     stats = season.get("statistics") or {}
-    files, total = stats.get("episodeFileCount") or 0, stats.get("totalEpisodeCount") or 0
+    # comme Sonarr l'affiche : épisodes diffusés et surveillés (ou avec un
+    # fichier) ; un épisode non surveillé et absent ne rend pas la saison
+    # incomplète, un épisode pas encore diffusé non plus
+    files, total = stats.get("episodeFileCount") or 0, stats.get("episodeCount") or 0
     if f"series:{s.get('id')}" in st.get("excluded", {}):
         return "excluded", "exclu à la main (série entière)", 0.0
     if not s.get("monitored"):
@@ -151,6 +154,8 @@ def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float]
         return "excluded", "épisodes spéciaux", 0.0
     if not season.get("monitored"):
         return "excluded", "saison non surveillée", 0.0
+    if not total:
+        return "excluded", "aucun épisode diffusé", 0.0
     if not files or files != total:
         return "excluded", f"saison incomplète ({files}/{total})", 0.0
     if stats.get("nextAiring"):

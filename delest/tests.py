@@ -161,18 +161,26 @@ def selftest() -> None:
     assert [k for k, _ in slim_movie_candidates(movies4, st, {2160: 34.5}, now=2000)] == \
         ["movie:1", "movie:4", "movie:5"]
     series = [{"id": 7, "title": "S", "monitored": True, "runtime": 50, "seasons": [
-        {"seasonNumber": 1, "monitored": True, "statistics": {"episodeFileCount": 6,
+        {"seasonNumber": 1, "monitored": True, "statistics": {"episodeFileCount": 6, "episodeCount": 6,
          "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "previousAiring": "2020-01-01T00:00:00Z"}},
-        {"seasonNumber": 2, "monitored": True, "statistics": {"episodeFileCount": 3,
+        {"seasonNumber": 2, "monitored": True, "statistics": {"episodeFileCount": 3, "episodeCount": 6,
          "totalEpisodeCount": 6, "sizeOnDisk": 30e9, "previousAiring": "2020-01-01T00:00:00Z"}},
-        {"seasonNumber": 3, "monitored": True, "statistics": {"episodeFileCount": 6,
-         "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "nextAiring": "2030-01-01T00:00:00Z"}}]}]
+        {"seasonNumber": 3, "monitored": True, "statistics": {"episodeFileCount": 6, "episodeCount": 6,
+         "totalEpisodeCount": 6, "sizeOnDisk": 50e9, "nextAiring": "2030-01-01T00:00:00Z"}},
+        # un épisode non surveillé et absent (comme Firefly) : complète pour Sonarr
+        {"seasonNumber": 4, "monitored": True, "statistics": {"episodeFileCount": 11, "episodeCount": 11,
+         "totalEpisodeCount": 14, "sizeOnDisk": 90e9, "previousAiring": "2020-01-01T00:00:00Z"}},
+        # annoncée, rien de diffusé (Sonarr : 0/0)
+        {"seasonNumber": 5, "monitored": True, "statistics": {"episodeFileCount": 0, "episodeCount": 0,
+         "totalEpisodeCount": 8, "sizeOnDisk": 0}}]}]
     c = slim_season_candidates(series, st, {2160: 25, 1080: 15}, now=2e9)
-    assert [k for k, _, _ in c] == ["season:7:1"]  # incomplète et en cours exclues
+    assert sorted(k for k, _, _ in c) == ["season:7:1", "season:7:4"]  # incomplète et en cours exclues
+    assert slim_season_status(series[0], series[0]["seasons"][4], st, {1080: 15}, 2e9)[1] \
+        == "aucun épisode diffusé"
     anime = [dict(series[0], seriesType="anime")]
     assert slim_season_candidates(anime, st, {2160: 25, 1080: 15}, now=2e9) == []
     c = slim_season_candidates(anime, st, {2160: 25, 1080: 15}, now=2e9, anime_ok=True)
-    assert [k for k, _, _ in c] == ["season:7:1"]  # Sonarr v5 : une seule requête
+    assert sorted(k for k, _, _ in c) == ["season:7:1", "season:7:4"]  # Sonarr v5 : une seule requête
     assert slim_movie_status(movies[2], st, {2160: 34.5}, 2000)[1].startswith("déjà léger")
     assert slim_movie_status(movies[1], st, {2160: 34.5}, 2000)[0] == "checked"
     assert slim_season_status(series[0], series[0]["seasons"][1], st, {1080: 15}, 2e9)[1] \
@@ -202,6 +210,20 @@ def selftest() -> None:
     assert _slim_rejection_ok([same, "Existing file meets cutoff"])
     assert not _slim_rejection_ok(["Release in queue already meets cutoff"])
     assert not _slim_rejection_ok([same, "Not French"])
+    # garde-fou : jamais un fichier de la bibliothèque ni hors des téléchargements
+    from .importer import slim_unsafe_paths
+    lib = ["/media/MOVIES", "/media/TV", "/media/MOVIES/Lourd (2020)"]
+    assert slim_unsafe_paths(["/downloads/x/f.mkv"], lib) == []
+    assert slim_unsafe_paths(["/media/MOVIES/Autre/a.mkv", "/media/MOVIES/Lourd (2020)/l.mkv",
+                              "/downloads/f.mkv", "rel/f.mkv", "", "/downloads/../media/TV/e.mkv"],
+                             lib) == ["/media/MOVIES/Autre/a.mkv", "/media/MOVIES/Lourd (2020)/l.mkv",
+                                      "rel/f.mkv", "", "/downloads/../media/TV/e.mkv"]
+    assert slim_unsafe_paths(["/srv/f.mkv", "/downloads/a/f.mkv"], lib, "/downloads") == ["/srv/f.mkv"]
+    # téléchargements sous une racine (/data) : cette racine ne compte pas, le titre si
+    lib2 = ["/data", "/data/media/Lourd"]
+    assert slim_unsafe_paths(["/data/torrents/f.mkv", "/data/media/Lourd/f.mkv"], lib2,
+                             "/data/torrents") == ["/data/media/Lourd/f.mkv"]
+    assert slim_unsafe_paths(["/data/torrents/f.mkv"], lib2) == ["/data/torrents/f.mkv"]
     # cycle complet avec un faux Radarr : recherche, grab, import forcé
     saved_slim = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api, state._slim_last, state.SLIM_INTERVAL)
     calls = []
@@ -215,9 +237,14 @@ def selftest() -> None:
             return film
         if path == "/api/v3/release" and method == "get":
             return [dict(rel("leger", 8, 4150, full, rej=[same]), infoHash="abc123")]
+        if path == "/api/v3/rootfolder":
+            return [{"path": "/media/MOVIES"}, {"path": "/data"}]
+        if path == "/api/v3/movie/1":
+            return {"path": "/media/MOVIES/Lourd (2020)"}
         if path == "/api/v3/manualimport":
-            return [{"path": "/downloads/leger/f.mkv", "movie": {"id": 1}, "size": 8 * G}]
+            return manual_files
         return None
+    manual_files = [{"path": "/downloads/leger/f.mkv", "movie": {"id": 1}, "size": 8 * G}]
     with tempfile.TemporaryDirectory() as tmp:
         try:
             state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim.json"
@@ -234,6 +261,25 @@ def selftest() -> None:
             slim_tick(now=2e9 + 60)                  # intervalle pas écoulé : rien
             assert sum(1 for c in calls if c[1] == "/api/v3/release") == 2
             assert slim_import("zzz", "/downloads/leger") is False   # pas un allègement
+            # garde-fou : l'*arr renvoie le fichier de la bibliothèque (le bug du
+            # premier allègement, qui l'importait sur lui-même) -> jamais importé
+            manual_files[:] = [{"path": "/media/MOVIES/Lourd (2020)/Lourd.mkv", "movie": {"id": 1},
+                                "size": 20 * G}]
+            assert slim_import("abc123") is False
+            assert not any(c[1] == "/api/v3/command" for c in calls)
+            assert "ABC123" in load_slim_state()["pending"]           # toujours attendu
+            # *arr injoignable pour le garde-fou : rien d'envoyé, l'erreur remonte
+            manual_files[:] = [{"path": "/downloads/leger/f.mkv", "movie": {"id": 1}, "size": 8 * G}]
+            arr_ok = common.arr_api
+            common.arr_api = lambda t, m, path, **kw: (_ for _ in ()).throw(OSError("down")) \
+                if path == "/api/v3/rootfolder" else arr_ok(t, m, path, **kw)
+            try:
+                slim_import("abc123", "/downloads/leger")
+                raise AssertionError("l'erreur doit remonter")
+            except OSError:
+                pass
+            common.arr_api = arr_ok
+            assert not any(c[1] == "/api/v3/command" for c in calls)
             assert slim_import("abc123", "/downloads/leger") is True
             cmd = [c for c in calls if c[1] == "/api/v3/command"][-1][3]
             assert cmd["name"] == "ManualImport" and cmd["files"][0]["movieId"] == 1
@@ -334,7 +380,8 @@ def selftest() -> None:
             # une série exclue : toutes ses saisons, quelle que soit leur raison
             show = {"id": 7, "title": "Série", "monitored": True, "runtime": 45, "seasons": []}
             season = {"seasonNumber": 1, "monitored": True,
-                      "statistics": {"episodeFileCount": 8, "totalEpisodeCount": 8, "sizeOnDisk": 80e9}}
+                      "statistics": {"episodeFileCount": 8, "episodeCount": 8, "totalEpisodeCount": 8,
+                                     "sizeOnDisk": 80e9}}
             excl_st = {"checked": {}, "pending": {}, "next": "season", "excluded": {"series:7": {}}}
             assert slim_season_status(show, season, excl_st, {1080: 12.5}, 2e9)[:2] == \
                 ("excluded", "exclu à la main (série entière)")
@@ -461,6 +508,10 @@ def selftest() -> None:
                 q.append((target[0], method, path, kw.get("params"), kw.get("json")))
                 if path == "/api/v3/queue":
                     return radarr_queue if target[0] == "Radarr" else sonarr_queue
+                if path == "/api/v3/rootfolder":
+                    return [{"path": "/media/MOVIES" if target[0] == "Radarr" else "/media/TV"}]
+                if path in ("/api/v3/movie/1", "/api/v3/series/7"):
+                    return {"path": "/media/MOVIES/Lourd (2020)" if path.endswith("/1") else "/media/TV/S"}
                 if path == "/api/v3/manualimport":
                     p = kw.get("params") or {}
                     if (p.get("movieId") or p.get("seriesId")) and not p.get("downloadId"):
@@ -723,6 +774,10 @@ def selftest() -> None:
             sent.append((method, path))
             if path == "/api/v3/moviefile":
                 return [mi("fre/eng", "fre/eng")]
+            if path == "/api/v3/rootfolder":
+                return [{"path": "/media/MOVIES"}]
+            if path == "/api/v3/movie/1":
+                return {"path": "/media/MOVIES/Lourd (2020)"}
             if path == "/api/v3/manualimport":
                 if kw["params"].get("movieId") and not kw["params"].get("downloadId"):
                     # comme Radarr : le fichier déjà dans la bibliothèque (non monté)

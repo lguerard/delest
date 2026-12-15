@@ -29,6 +29,56 @@ def _inside(path, folder: str) -> bool:
     return p == f or f in p.parents
 
 
+# Garde-fou : un import n'est envoyé que pour des fichiers du téléchargement.
+# Le premier allègement (flood-sync, décembre 2026) a importé des fichiers de
+# la bibliothèque sur eux-mêmes : l'*arr supprimait l'ancien, puis ne trouvait
+# plus le nouveau. Vide : les téléchargements ne sont pas bornés à un dossier
+# (la bibliothèque, elle, l'est toujours).
+SLIM_DOWNLOADS_DIR = env("DELEST_DOWNLOADS_DIR")
+_slim_unsafe_told: Dict[str, float] = {}           # une alerte par titre et par jour
+
+
+def slim_unsafe_paths(paths: list, library: list, downloads: str = "") -> list:
+    """Pure : les fichiers qu'un import ne doit jamais toucher.
+
+    Parameters
+    ----------
+    paths : list of str
+        Fichiers proposés à l'import.
+    library : list of str
+        Dossiers de la bibliothèque : racines de l'*arr et dossier du titre.
+        Une racine qui contient les téléchargements n'en est pas une ici
+        (le dossier du titre, lui, compte toujours : il est en dernier).
+    downloads : str, optional
+        Dossier des téléchargements ; un fichier hors de lui est refusé.
+
+    Returns
+    -------
+    list of str
+        Fichiers dans la bibliothèque, hors des téléchargements, ou sans
+        chemin absolu.
+    """
+    roots = [r for r in library[:-1] if r and not (downloads and _inside(downloads, r))]
+    roots += [library[-1]] if library and library[-1] else []
+    bad = []
+    for path in paths:
+        if not (path and PurePosixPath(path).is_absolute()) or ".." in PurePosixPath(path).parts \
+                or any(_inside(path, r) for r in roots) \
+                or (downloads and not _inside(path, downloads)):
+            bad.append(path)
+    return bad
+
+
+def slim_library_dirs(target, entry: Dict) -> list:
+    """Racines de l'*arr puis dossier du titre (erreurs remontées : rien n'est importé)."""
+    roots = [r.get("path") for r in common.arr_api(target, "get", "/api/v3/rootfolder") or []]
+    kind = "movie" if entry.get("kind") == "movie" else "series"
+    item = common.arr_api(target, "get", f"/api/v3/{kind}/{entry['id']}") or {}
+    if not item.get("path"):
+        raise RuntimeError(f"{target[0]}: no folder for {entry.get('label')}")
+    return roots + [item["path"]]
+
+
 class SlimUnverifiable(RuntimeError):
     """Langues du téléchargement invérifiables pour l'instant : il attend."""
 
@@ -166,6 +216,19 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
             log(f"slim: {entry.get('label')}: no file matched in {folder}, "
                 "left to the normal import")
         return ""
+    unsafe = slim_unsafe_paths([f["path"] for f in files], slim_library_dirs(target, entry),
+                               SLIM_DOWNLOADS_DIR)
+    if unsafe:
+        files = [f for f in files if f["path"] not in unsafe]
+        log(f"slim: {entry.get('label')}: REFUSED {len(unsafe)} file(s) outside the download "
+            f"(library or elsewhere), never imported: {', '.join(unsafe[:3])}")
+        if time.time() - _slim_unsafe_told.get(entry.get("key"), 0) > 86400:
+            _slim_unsafe_told[entry.get("key")] = time.time()
+            notify("slim", "Allègement : import refusé",
+                   f"{entry.get('label')}\n{len(unsafe)} fichier(s) hors du téléchargement "
+                   f"(bibliothèque ?) : jamais importés.\n{unsafe[0]}", ("warning",), 4)
+        if not files:
+            return ""
     lost = slim_check_languages(target, entry, files)
     with _SLIM_LOCK:          # réservé avant l'envoi : hook et file d'attente n'importent qu'une fois
         st = load_slim_state()
