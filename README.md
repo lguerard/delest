@@ -15,6 +15,8 @@ par-dessus l'ancien fichier.
   (director's cut, extended… lus dans le nom, et durée réelle comparée à TMDb
   pour un fichier au nom muet), jamais plus courte. Score à moins de 400 de
   l'actuel, sinon Radarr/Sonarr reprendraient l'ancienne release.
+- **Saison complète** au sens de Sonarr : tous ses épisodes diffusés et
+  surveillés ont un fichier (un épisode non surveillé et absent ne compte pas).
 - **Au plus `DELEST_RATIO`** de la taille actuelle (60 % par défaut, réglable
   aussi dans la page et l'appli, de 20 à 90 %), et jamais sous le plancher de
   taille de la qualité.
@@ -53,6 +55,13 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
 
 Les deux voies peuvent tourner ensemble : un remplacement n'est importé
 qu'une fois.
+
+**Garde-fou** : Délest n'importe jamais un fichier rangé dans la bibliothèque
+(sous une racine de Radarr/Sonarr ou dans le dossier du titre), ni, avec
+`DELEST_DOWNLOADS_DIR`, un fichier hors des téléchargements. Un tel fichier
+est écarté (journal, une alerte par jour) ; Radarr/Sonarr injoignables pour
+le vérifier : rien n'est importé, le remplacement reste attendu. Importer un
+fichier de la bibliothèque sur lui-même le fait supprimer par l'*arr.
 
 ## Langues
 
@@ -190,6 +199,7 @@ services:
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
 | `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
 | `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |
+| `DELEST_DOWNLOADS_DIR` | | dossier des téléchargements, tel que Radarr/Sonarr le voient (`/downloads`) : rien n'est importé hors de lui ; vide = pas vérifié |
 | `DELEST_CHECK_LANGUAGES` | `true` | lire les pistes avant d'importer ; `false` = ne pas vérifier les langues |
 | `DELEST_LANGUAGES` | | langues à garder (`fr,en`) ; vide = toutes celles de l'actuel |
 | `DELEST_SUBTITLE_LANGUAGES` | `fr` | sous-titres exigés, parmi ceux de l'actuel : `fr,en`, `*` tous, vide aucun (la page peut le changer) |

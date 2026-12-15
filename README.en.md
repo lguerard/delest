@@ -16,6 +16,8 @@ old file.
   name, and the real runtime compared with TMDb for a file whose name says
   nothing), never shorter. Custom format score within 400 of the current one,
   otherwise Radarr/Sonarr would grab the old release back.
+- **Complete season** as Sonarr counts it: every aired, monitored episode has
+  a file (a missing unmonitored episode does not count).
 - **At most `DELEST_RATIO`** of the current size (60 % by default, also set
   from the page and the app, 20 to 90 %), and never below the quality's
   minimum size.
@@ -54,6 +56,13 @@ import (`ManualImport` command), in one of two ways:
   says so).
 
 Both ways can run together: a replacement is imported only once.
+
+**Safeguard**: Délest never imports a file that sits in the library (under a
+Radarr/Sonarr root folder or in the title's folder), nor, with
+`DELEST_DOWNLOADS_DIR`, a file outside the downloads. Such a file is dropped
+(log, one alert a day); when Radarr/Sonarr cannot be reached to check,
+nothing is imported and the replacement stays expected. Importing a library
+file over itself makes the *arr delete it.
 
 ## Languages
 
@@ -187,6 +196,7 @@ services:
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |
 | `DELEST_PORT` | `8098` | the page; `0` = no page |
 | `DELEST_HOOK_PORT` | `8090` (image) | the hook; `0` = no hook |
+| `DELEST_DOWNLOADS_DIR` | | downloads folder as Radarr/Sonarr see it (`/downloads`): nothing outside it is imported; empty = not checked |
 | `DELEST_CHECK_LANGUAGES` | `true` | read the tracks before importing; `false` = no language check |
 | `DELEST_LANGUAGES` | | languages to keep (`fr,en`); empty = all those of the current file |
 | `DELEST_SUBTITLE_LANGUAGES` | `fr` | subtitles required, among the current file's: `fr,en`, `*` all, empty none (the page can change it) |
