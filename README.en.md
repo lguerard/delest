@@ -89,6 +89,28 @@ again, the title is set aside for 24 h, and the log says what was missing
 - With the queue, a rejected replacement stays there: remove it in
   Radarr/Sonarr.
 
+### Subtitles: embedded first, then Bazarr
+
+With `DELEST_BAZARR_URL` and `DELEST_BAZARR_API_KEY`, a file that **only**
+lacks embedded subtitles is not rejected outright: Délest asks Bazarr
+(manual search, all its providers) whether it has subtitles in every missing
+language, for the movie or for **every episode** of the season. Yes: the
+replacement is imported and Bazarr adds the subtitles to the new file (as
+soon as Radarr/Sonarr report the file change, live by default; otherwise on
+its search for missing subtitles, every 6 h by default). No: rejected, as
+before.
+
+- Lost audio or unreadable tracks: rejected without asking Bazarr.
+- Only subtitles Bazarr would take on its own count: not forced ones, and at
+  least its minimum score (Settings > Subtitles; 70 % movies, 90 % episodes
+  by default). The language must be in the title's Bazarr language profile.
+- Bazarr searches for the file **still in the library** (it cannot see the
+  download): the language exists for this title; syncing to the new release
+  is left to Bazarr.
+- The search can take minutes (one per episode): it runs on the side and the
+  import waits (flood-sync retries). Bazarr unreachable: retried every
+  30 min, rejected on the 3rd failure.
+
 ## The page
 
 On `DELEST_PORT` (8098): titles checked and why nothing was taken, release by
@@ -200,6 +222,8 @@ services:
 | `DELEST_CHECK_LANGUAGES` | `true` | read the tracks before importing; `false` = no language check |
 | `DELEST_LANGUAGES` | | languages to keep (`fr,en`); empty = all those of the current file |
 | `DELEST_SUBTITLE_LANGUAGES` | `fr` | subtitles required, among the current file's: `fr,en`, `*` all, empty none (the page can change it) |
+| `DELEST_BAZARR_URL` | | Bazarr (`http://bazarr:6767`), for subtitles the file lacks; empty = no Bazarr |
+| `DELEST_BAZARR_API_KEY` | | its API key (Bazarr > Settings > General) |
 | `DELEST_CONFIG_DIR` | `/config` | state, history, settings, exclusions |
 | `DELEST_LEGACY_DIR` | | state taken over once (flood-sync's former "allègement") |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | ntfy notifications; empty topic = none |

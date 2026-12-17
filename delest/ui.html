@@ -537,7 +537,9 @@ function viewChecked() {
     let why = t.reason || "", g = null, rel = null;
     if (t.result === "grabbed" || t.result === "imported") {
       g = gauge(t.before, t.after, t.result === "imported" ? "Remplacé par" : "Arrive :");
-      why = ""; rel = t.release ? h("div", { class: "release", text: t.release }) : null;
+      why = t.result === "imported" && (t.bazarr_subs || []).length
+        ? "Sous-titres " + t.bazarr_subs.join(", ") + " : aucun intégré, Bazarr les ajoute." : "";
+      rel = t.release ? h("div", { class: "release", text: t.release }) : null;
     } else if (t.result === "nothing" && t.explain && (t.explain.closest || []).length) {
       const c = t.explain.closest.filter((r) => r.size).sort((a, b) => b.stage - a.stage)[0];
       if (c) g = gauge(t.explain.size || t.before, c.size, "La plus proche :");
