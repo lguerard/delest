@@ -87,6 +87,29 @@ ce qui manquait (« audio fr », « sous-titres en »…).
 - Avec la file d'attente, un remplacement écarté y reste : à retirer dans
   Radarr/Sonarr.
 
+### Sous-titres : intégrés d'abord, Bazarr ensuite
+
+Avec `DELEST_BAZARR_URL` et `DELEST_BAZARR_API_KEY`, un fichier à qui il ne
+manque **que** des sous-titres intégrés n'est pas écarté d'office : Délest
+demande à Bazarr (recherche manuelle, tous ses fournisseurs) s'il a des
+sous-titres dans chaque langue qui manque, pour le film ou pour **chaque
+épisode** de la saison. Oui : le remplacement est importé et Bazarr ajoute
+les sous-titres au nouveau fichier (dès que Radarr/Sonarr lui signalent le
+changement de fichier, en direct par défaut ; sinon à sa recherche des
+manquants, toutes les 6 h par défaut). Non : écarté, comme avant.
+
+- Un audio perdu ou des pistes illisibles : écarté sans demander à Bazarr.
+- Ne comptent que les sous-titres que Bazarr prendrait de lui-même : pas
+  les forcés, et au moins son score minimal (Réglages > Sous-titres ; 70 %
+  films, 90 % épisodes par défaut). La langue doit être dans le profil de
+  langues du titre dans Bazarr.
+- Bazarr cherche pour le fichier **encore dans la bibliothèque** (il ne voit
+  pas le téléchargement) : la langue existe pour ce titre ; la
+  synchronisation sur la nouvelle release reste à Bazarr.
+- La recherche peut prendre plusieurs minutes (une par épisode) : elle
+  tourne à part et l'import attend (flood-sync réessaie). Bazarr
+  injoignable : réessayé toutes les 30 min, écarté au 3ᵉ échec.
+
 ## La page
 
 Sur `DELEST_PORT` (8098) : titres vérifiés et pourquoi rien n'a été pris,
@@ -203,6 +226,8 @@ services:
 | `DELEST_CHECK_LANGUAGES` | `true` | lire les pistes avant d'importer ; `false` = ne pas vérifier les langues |
 | `DELEST_LANGUAGES` | | langues à garder (`fr,en`) ; vide = toutes celles de l'actuel |
 | `DELEST_SUBTITLE_LANGUAGES` | `fr` | sous-titres exigés, parmi ceux de l'actuel : `fr,en`, `*` tous, vide aucun (la page peut le changer) |
+| `DELEST_BAZARR_URL` | | Bazarr (`http://bazarr:6767`), pour les sous-titres absents du fichier ; vide = pas de Bazarr |
+| `DELEST_BAZARR_API_KEY` | | sa clé d'API (Bazarr > Réglages > Général) |
 | `DELEST_CONFIG_DIR` | `/config` | état, historique, réglages, exclus |
 | `DELEST_LEGACY_DIR` | | état à reprendre une fois (celui de l'allègement de flood-sync) |
 | `NTFY_TOPIC`, `NTFY_URL`, `NTFY_TOKEN` | | notifications ntfy ; sujet vide = aucune |

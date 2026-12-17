@@ -858,6 +858,130 @@ def selftest() -> None:
             assert code == 503 and "monté" in body["error"] and slim_pending_hashes() == ["ABCD1234"]
             hook.shutdown()
             hook.server_close()
+
+            # sous-titres absents du fichier : Bazarr d'abord, écarté seulement s'il n'en a pas
+            from . import bazarr
+            from .importer import slim_bazarr_subtitles
+            assert bazarr.usable_langs([
+                {"language": "en", "forced": "False", "score": 80.0},
+                {"language": "fr", "forced": "True", "score": 99.0},      # forcés : non
+                {"language": "de", "forced": "False", "score": 40.0},     # sous le minimum : non
+                {"language": "pt-BR", "forced": "False", "score": "75"},
+                {"language": None, "score": 99}], 70) == {"en", "pt"}
+            bz_saved = (bazarr.BAZARR_URL, bazarr.BAZARR_API_KEY, bazarr._get, bazarr._spawn)
+            bz_min = bazarr.min_score
+            asked, later = [], []
+
+            def bz_get(path, params=None, timeout=30):
+                asked.append((path, params))
+                if path == "system/settings":
+                    return {"general": {"minimum_score_movie": 60, "minimum_score": 90}}
+                langs = bz_langs.get((params or {}).get("radarrid") or (params or {}).get("episodeid"))
+                if langs is None:
+                    raise RuntimeError("Bazarr : HTTP 500 Movie file not found")
+                score = 65.0 if "radarrid" in (params or {}) else 95.0   # minimums : 60 / 90
+                return {"data": [{"language": x, "forced": "False", "score": score} for x in langs]}
+            try:
+                bazarr.BAZARR_URL, bazarr.BAZARR_API_KEY = "http://bazarr:6767", "k"
+                bazarr._get, bazarr._spawn = bz_get, later.append
+                common.arr_api = lang_arr
+                new_file["path"] = str(t / "a.mkv")           # audio fr, en ; sous-titres fr seuls
+                # 1) Bazarr a des sous-titres anglais : attend la recherche, puis importé
+                bz_langs = {1: ["en", "fr"]}
+                sent.clear()
+                save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+                try:
+                    slim_import_result("abcd1234", str(t))
+                    raise AssertionError("Bazarr cherche")
+                except SlimUnverifiable as exc:
+                    assert "Bazarr cherche" in str(exc)
+                assert len(later) == 1 and not asked and slim_pending_hashes() == ["ABCD1234"]
+                try:                                          # toujours en cours : pas relancée
+                    slim_import_result("abcd1234", str(t))
+                    raise AssertionError("en cours")
+                except SlimUnverifiable:
+                    pass
+                assert len(later) == 1
+                later.pop()()                                 # la recherche tourne
+                assert asked == [("system/settings", None), ("providers/movies", {"radarrid": 1})]
+                assert slim_import_result("abcd1234", str(t)) == "imported"
+                assert ("post", "/api/v3/command") in sent and bazarr._jobs == {}
+                hist = load_slim_history()
+                assert hist["titles"]["movie:1"]["result"] == "imported"
+                assert hist["titles"]["movie:1"]["bazarr_subs"] == ["en"]
+                assert "sous-titres en à venir par Bazarr" in hist["events"][0]["text"]
+                # 2) Bazarr n'en a pas (sous le score, ou aucun) : écarté comme avant
+                bz_langs = {1: ["fr"]}
+                bazarr._spawn = lambda fn: fn()               # recherche immédiate
+                sent.clear()
+                save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+                assert slim_import_result("abcd1234", str(t)) == "rejected"
+                assert ("post", "/api/v3/command") not in sent
+                ttl = load_slim_history()["titles"]["movie:1"]
+                assert "Bazarr n'a pas de sous-titres en" in ttl["reason"], ttl
+                # 3) Bazarr en erreur : réessayé (attend), écarté au 3e échec
+                bz_langs = {}
+                save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
+                clock = [1000.0]
+                for i in range(bazarr.TRIES - 1):
+                    try:
+                        bazarr.lookup("X", True, [1], now=clock[0])
+                        raise AssertionError("réessai")
+                    except bazarr.BazarrFailed:
+                        raise
+                    except AssertionError:
+                        pass
+                    assert bazarr.lookup("X", True, [1], now=clock[0] + 60) is None   # trop tôt
+                    clock[0] += bazarr.RETRY_MINUTES * 60 + 1
+                try:
+                    bazarr.lookup("X", True, [1], now=clock[0])
+                    raise AssertionError("abandon")
+                except bazarr.BazarrFailed as exc:
+                    assert "Movie file not found" in str(exc)
+                bazarr._jobs["ABCD1234"] = dict(bazarr._jobs.pop("X"))
+                assert slim_import_result("abcd1234", str(t)) == "rejected"
+                assert "Bazarr injoignable" in load_slim_history()["titles"]["movie:1"]["reason"]
+                assert bazarr._jobs == {}
+                # 4) audio perdu : Bazarr n'y peut rien, pas interrogé
+                asked.clear()
+                lost_audio = [{"file": {}, "name": "a.mkv", "audio": {"de"}, "subs": {"en"},
+                               "unreadable": ""}]
+                assert slim_bazarr_subtitles("H", entry, lost_audio) == "a.mkv : sans audio de ni sous-titres en"
+                assert not asked
+                # 5) saison : chaque épisode doit en avoir
+                season = {"key": "season:7:1", "kind": "season", "label": "Série S01", "id": 7,
+                          "season": 1}
+                ep = [{"file": {"episodeIds": [11, 12]}, "name": "e1-2.mkv", "audio": set(),
+                       "subs": {"fr"}, "unreadable": ""},
+                      {"file": {"episodeIds": [13]}, "name": "e3.mkv", "audio": set(),
+                       "subs": {"fr"}, "unreadable": ""}]
+                asked.clear()
+                bz_langs = {11: ["fr"], 12: ["fr", "en"], 13: ["fr"]}
+                assert slim_bazarr_subtitles("S1", season, ep) == ""
+                assert [a for a in asked if a[0] == "providers/episodes"] == [
+                    ("providers/episodes", {"episodeid": i}) for i in (11, 12, 13)]
+                bazarr.forget("S1")
+                bz_langs = {11: ["fr"], 12: ["en"], 13: ["fr"]}
+                got = slim_bazarr_subtitles("S1", season, ep)
+                assert got.endswith("Bazarr n'a pas de sous-titres fr pour 1 épisode(s)"), got
+                bazarr.forget("S1")
+                bazarr.min_score = lambda movie: 99.0                # trop faibles pour Bazarr
+                bz_langs = {11: ["fr"], 12: ["fr"], 13: ["fr"]}
+                got = slim_bazarr_subtitles("S1", season, ep)
+                bazarr.min_score = bz_min
+                assert got.endswith("Bazarr n'a pas de sous-titres fr pour 3 épisode(s)"), got
+                bazarr.forget("S1")
+                bz_langs = {11: ["fr"], 12: ["en"], 13: ["fr"]}
+                got = slim_bazarr_subtitles("S1", season, ep)
+                assert got.endswith("Bazarr n'a pas de sous-titres fr pour 1 épisode(s)"), got
+                bazarr.forget("S1")
+                # 6) sans Bazarr configuré : rien ne change
+                bazarr.BAZARR_URL = ""
+                assert slim_bazarr_subtitles("S1", season, ep) == "e1-2.mkv : sans sous-titres fr (et 1 autre(s) fichier(s))"
+            finally:
+                bazarr.BAZARR_URL, bazarr.BAZARR_API_KEY, bazarr._get, bazarr._spawn = bz_saved
+                bazarr.min_score = bz_min
+                bazarr._jobs.clear()
         finally:
             state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api = lang_saved
             media.SLIM_SUBTITLES = saved_subs

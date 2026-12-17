@@ -5,7 +5,7 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Dict, Optional, Set
 
-from . import common, media, state
+from . import bazarr, common, media, state
 from .common import env, fmt_size, log, notify
 from .state import load_slim_state, save_slim_state, _SLIM_LOCK, slim_record
 
@@ -86,12 +86,19 @@ class SlimUnverifiable(RuntimeError):
 _slim_unverifiable_told: Dict[str, float] = {}     # une alerte par titre et par jour
 
 
-def slim_check_languages(target, entry: Dict, files: list) -> str:
-    """Ce que les nouveaux fichiers perdent en langues ; vide = rien.
+def slim_language_problems(target, entry: Dict, files: list) -> list:
+    """Ce que chaque nouveau fichier perd en langues ; vide = rien.
 
     Les langues exigées sont celles de tous les fichiers actuels (encore en
     place : l'import ne les a pas remplacés), lues par l'*arr. Sans elles
     (fichiers pas encore analysés), rien n'est exigé.
+
+    Returns
+    -------
+    list of dict
+        Un par fichier fautif : ``file`` (le fichier à importer), ``name``,
+        ``audio`` et ``subs`` (langues perdues), ``unreadable`` (pistes
+        illisibles : la raison, sinon vide).
 
     Raises
     ------
@@ -100,7 +107,7 @@ def slim_check_languages(target, entry: Dict, files: list) -> str:
         téléchargements non monté dans Délest ?) : réessayé plus tard.
     """
     if not media.SLIM_CHECK_LANGUAGES:
-        return ""
+        return []
     if entry.get("kind") == "movie":
         current = common.arr_api(target, "get", "/api/v3/moviefile",
                                  params={"movieId": entry["id"]}) or []
@@ -110,7 +117,7 @@ def slim_check_languages(target, entry: Dict, files: list) -> str:
                    if f.get("seasonNumber") == entry.get("season")]
     needed = media.slim_langs_needed(current)
     if not (needed["audio"] or needed["subs"]):
-        return ""
+        return []
     problems = []
     for f in files:
         name = Path(f["path"]).name
@@ -127,15 +134,85 @@ def slim_check_languages(target, entry: Dict, files: list) -> str:
                        ("warning",), 4)
             raise SlimUnverifiable(msg) from exc
         except media.UnreadableMedia as exc:
-            problems.append(f"{name} : pistes illisibles ({exc})")
+            problems.append({"file": f, "name": name, "audio": set(), "subs": set(),
+                             "unreadable": str(exc)})
             continue
-        missing = media.slim_langs_missing(needed, tracks)
-        if missing:
-            problems.append(f"{name} : sans {' ni '.join(missing)}")
+        audio = needed["audio"] - set(tracks.get("audio") or ())
+        subs = needed["subs"] - set(tracks.get("subs") or ())
+        if audio or subs:
+            problems.append({"file": f, "name": name, "audio": audio, "subs": subs,
+                             "unreadable": ""})
+    return problems
+
+
+def slim_problems_text(problems: list) -> str:
+    """Pure : « a.mkv : sans sous-titres en (et 1 autre(s) fichier(s)) » ; vide = rien."""
     if not problems:
         return ""
+    p = problems[0]
+    if p["unreadable"]:
+        text = f"{p['name']} : pistes illisibles ({p['unreadable']})"
+    else:
+        text = f"{p['name']} : sans {' ni '.join(media.slim_langs_missing(p, {}))}"
     more = f" (et {len(problems) - 1} autre(s) fichier(s))" if len(problems) > 1 else ""
-    return problems[0] + more
+    return text + more
+
+
+def slim_check_languages(target, entry: Dict, files: list) -> str:
+    """Ce que les nouveaux fichiers perdent en langues ; vide = rien."""
+    return slim_problems_text(slim_language_problems(target, entry, files))
+
+
+_slim_bazarr_told: Set[str] = set()      # « Bazarr cherche » : une fois par téléchargement
+
+
+def slim_bazarr_subtitles(h: str, entry: Dict, problems: list) -> str:
+    """Les sous-titres qui manquent au fichier, Bazarr les a-t-il ? Vide : oui.
+
+    Seulement quand il ne manque que des sous-titres (l'audio, lui, ne se
+    rattrape pas). Pour un film, son id Radarr ; pour une saison, chaque
+    épisode des fichiers fautifs (ids Sonarr).
+
+    Returns
+    -------
+    str
+        Vide quand Bazarr en trouve dans chaque langue qui manque, pour
+        chaque épisode : le remplacement peut être importé. Sinon, la raison
+        du rejet.
+
+    Raises
+    ------
+    SlimUnverifiable
+        Recherche en cours (ou Bazarr à réessayer) : le remplacement attend.
+    """
+    lost = slim_problems_text(problems)
+    if not (problems and bazarr.enabled()) or any(p["audio"] or p["unreadable"] for p in problems):
+        return lost
+    movie = entry.get("kind") == "movie"
+    need: Dict[int, Set[str]] = {}
+    for p in problems:
+        for i in ([entry["id"]] if movie else p["file"].get("episodeIds") or []):
+            need.setdefault(i, set()).update(p["subs"])
+    if not need:
+        return lost
+    try:
+        found = bazarr.lookup(h, movie, list(need))
+    except bazarr.BazarrFailed as exc:
+        _slim_bazarr_told.discard(h)
+        return f"{lost} ; Bazarr injoignable ({exc})"
+    if found is None:
+        if h not in _slim_bazarr_told:
+            _slim_bazarr_told.add(h)
+            log(f"slim: {entry.get('label')}: {lost}, asking Bazarr for subtitles "
+                f"({len(need)} search(es)), the import waits")
+        raise SlimUnverifiable(f"{lost} : Bazarr cherche des sous-titres, réessayer plus tard")
+    _slim_bazarr_told.discard(h)
+    short = sorted({lang for i, langs in need.items() for lang in langs - found.get(i, set())})
+    if short:
+        n = sum(1 for i, langs in need.items() if langs - found.get(i, set()))
+        where = "" if movie else f" pour {n} épisode(s)"
+        return f"{lost} ; Bazarr n'a pas de sous-titres {', '.join(short)}{where}"
+    return ""
 
 
 def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> str:
@@ -143,7 +220,9 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
 
     Avant l'import, les pistes du téléchargement sont lues : il doit garder
     les langues audio et sous-titres de l'ancien fichier, sinon il est
-    écarté (rien n'est importé, la release ne sera plus reprise).
+    écarté (rien n'est importé, la release ne sera plus reprise). Des
+    sous-titres intégrés manquants (et rien d'autre) : Bazarr, s'il est
+    configuré, est interrogé ; s'il en a, le remplacement est importé.
 
     Parameters
     ----------
@@ -166,7 +245,8 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
     Raises
     ------
     SlimUnverifiable
-        Langues invérifiables pour l'instant : toujours attendu.
+        Langues invérifiables pour l'instant, ou Bazarr qui cherche des
+        sous-titres : toujours attendu.
     """
     if not (state.SLIM_ENABLED and hash_):
         return ""
@@ -229,7 +309,10 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
                    f"(bibliothèque ?) : jamais importés.\n{unsafe[0]}", ("warning",), 4)
         if not files:
             return ""
-    lost = slim_check_languages(target, entry, files)
+    problems = slim_language_problems(target, entry, files)
+    lost = slim_bazarr_subtitles(h, entry, problems)
+    # sous-titres manquants que Bazarr a : importé, il les ajoutera
+    by_bazarr = sorted({x for p in problems for x in p["subs"]}) if problems and not lost else []
     with _SLIM_LOCK:          # réservé avant l'envoi : hook et file d'attente n'importent qu'une fois
         st = load_slim_state()
         if st["pending"].pop(h, None) is None:
@@ -243,6 +326,7 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
                 del bad[:-SLIM_REJECTED_KEPT]
         save_slim_state(st)
     if lost:
+        bazarr.forget(h)
         log(f"slim: {entry.get('label')}: '{entry.get('title')}' rejected, not imported: {lost}")
         slim_record(entry.get("key"), {"at": time.time(), "result": "rejected",
                                        "label": entry.get("label"), "reason": lost},
@@ -260,12 +344,16 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
             st["pending"].setdefault(h, entry)
             save_slim_state(st)
         raise
+    bazarr.forget(h)
+    subs_note = (f" ; sous-titres {', '.join(by_bazarr)} à venir par Bazarr (aucun intégré)"
+                 if by_bazarr else "")
     log(f"slim: {entry.get('label')}: {len(files)} file(s) imported over the old ones "
-        f"({fmt_size(entry.get('before'))} -> {fmt_size(entry.get('after'))})")
+        f"({fmt_size(entry.get('before'))} -> {fmt_size(entry.get('after'))})"
+        + (f", subtitles {', '.join(by_bazarr)} left to Bazarr" if by_bazarr else ""))
     slim_record(entry.get("key"), {"at": time.time(), "result": "imported",
-                                   "label": entry.get("label")},
+                                   "label": entry.get("label"), "bazarr_subs": by_bazarr},
                 f"importé, remplace l'ancien fichier ({fmt_size(entry.get('before'))} -> "
-                f"{fmt_size(entry.get('after'))})")
+                f"{fmt_size(entry.get('after'))}){subs_note}")
     return "imported"
 
 
