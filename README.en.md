@@ -75,6 +75,10 @@ Otherwise it is **rejected**: the old file stays, the release is never taken
 again, the title is set aside for 24 h, and the log says what was missing
 ("audio fr", "sous-titres en"…).
 
+- **VO profile** (French audio scores only 50 there: not content): only the
+  original language (the title's, in Radarr/Sonarr) is required in audio,
+  as when the release was picked; a VO-only file can replace a MULTi. The
+  required subtitles still are.
 - Délest must see the download **at the same path** as Radarr/Sonarr (mount
   `/downloads` read-only). File not found: nothing is imported, one alert a
   day, the replacement stays expected.

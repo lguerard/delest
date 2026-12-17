@@ -162,6 +162,21 @@ def slim_langs_needed(files: Iterable[Dict]) -> Dict[str, Set[str]]:
     return {"audio": audio, "subs": subs}
 
 
+def slim_audio_kept(audio: Set[str], keep_vf: Optional[bool], original: Optional[str]) -> Set[str]:
+    """Pure : langues audio exigées, selon le profil du titre.
+
+    Profil MULTi (``keep_vf`` vrai) ou inconnu (remplacement d'avant ce
+    réglage) : toutes celles de l'actuel. Profil VO (``keep_vf`` faux) : la
+    VF n'est pas du contenu (la release a été choisie ainsi) ; seule la VO
+    est exigée, ou, langue originale inconnue, tout sauf le français.
+    """
+    if keep_vf is not False:
+        return set(audio)
+    if original and original in audio:
+        return {original}
+    return set(audio) - {"fr"}
+
+
 def slim_langs_missing(needed: Dict[str, Set[str]], tracks: Dict[str, Set[str]]) -> List[str]:
     """Pure : ce qui manque au nouveau fichier, ex. ["sous-titres en"] ; vide = tout y est."""
     out = []

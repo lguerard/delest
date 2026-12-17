@@ -73,6 +73,10 @@ garder toutes les langues audio de l'actuel et ses sous-titres intégrés
 n'est plus jamais reprise, le titre est mis de côté 24 h, et le journal dit
 ce qui manquait (« audio fr », « sous-titres en »…).
 
+- **Profil VO** (la VF n'y compte que 50 : pas du contenu) : seule la VO
+  (langue originale du titre dans Radarr/Sonarr) est exigée en audio, comme
+  au choix de la release ; une VO seule peut remplacer une MULTi. Les
+  sous-titres exigés le restent.
 - Délest doit voir le téléchargement **au même chemin** que Radarr/Sonarr
   (monter `/downloads` en lecture seule). Fichier introuvable : rien n'est
   importé, une alerte par jour, le remplacement reste attendu.

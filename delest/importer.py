@@ -116,6 +116,8 @@ def slim_language_problems(target, entry: Dict, files: list) -> list:
                                              params={"seriesId": entry["id"]}) or []
                    if f.get("seasonNumber") == entry.get("season")]
     needed = media.slim_langs_needed(current)
+    needed["audio"] = media.slim_audio_kept(needed["audio"], entry.get("keep_vf"),
+                                            entry.get("original"))
     if not (needed["audio"] or needed["subs"]):
         return []
     problems = []

@@ -703,6 +703,14 @@ def selftest() -> None:
     assert slim_langs_missing(need, {"audio": {"fr", "en"}, "subs": {"fr"}}) == ["sous-titres en"]
     assert slim_langs_missing(need, {"audio": {"en"}, "subs": set()}) == ["audio fr", "sous-titres en, fr"]
     assert slim_langs_missing(need, {"audio": {"fr"}, "subs": {"fr", "en", "de"}}) == []
+    from .media import slim_audio_kept
+    fr_ja_ko = {"fr", "ja", "ko"}                           # Mother (2009) : ko + doublages
+    assert slim_audio_kept(fr_ja_ko, True, "ko") == fr_ja_ko      # MULTi : tout
+    assert slim_audio_kept(fr_ja_ko, None, "ko") == fr_ja_ko      # inconnu : tout
+    assert slim_audio_kept(fr_ja_ko, False, "ko") == {"ko"}       # VO : la VO seule
+    assert slim_audio_kept({"fr"}, False, "fr") == {"fr"}         # film français en VO
+    assert slim_audio_kept(fr_ja_ko, False, None) == {"ja", "ko"}  # VO inconnue : sauf fr
+    assert slim_audio_kept({"fr", "en"}, False, "ko") == {"en"}   # VO absente de l'actuel
     assert langs_text(need) == "audio fr · sous-titres en, fr"
     saved_langs = media.SLIM_LANGUAGES
     try:
@@ -811,6 +819,23 @@ def selftest() -> None:
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
             assert slim_import_result("abcd1234", str(t)) == "imported"
             assert ("post", "/api/v3/command") in sent
+            # VO seule (audio en, sous-titres fr) : écartée en profil MULTi,
+            # importée en profil VO (la VF n'y est pas du contenu)
+            (t / "vo.mkv").write_bytes(head + ebml(0x18538067, ebml(0x1654AE6B, track(2, "eng")
+                                       + track(17, "fre"))))
+            new_file["path"] = str(t / "vo.mkv")
+            for keep_vf, want in ((True, "rejected"), (None, "rejected"), (False, "imported")):
+                save_slim_state({**load_slim_state(), "pending": {
+                    "ABCD1234": {**entry, "keep_vf": keep_vf, "original": "en"}}})
+                assert slim_import_result("abcd1234", str(t)) == want, keep_vf
+            # profil VO mais sans les sous-titres français : écartée quand même
+            (t / "vo2.mkv").write_bytes(head + ebml(0x18538067, ebml(0x1654AE6B, track(2, "eng"))))
+            new_file["path"] = str(t / "vo2.mkv")
+            save_slim_state({**load_slim_state(), "pending": {
+                "ABCD1234": {**entry, "keep_vf": False, "original": "en"}}})
+            assert slim_import_result("abcd1234", str(t)) == "rejected"
+            assert "sans sous-titres fr" in load_slim_history()["titles"]["movie:1"]["reason"]
+            new_file["path"] = str(t / "a.mkv")
             media.SLIM_SUBTITLES = "*"
             # fichier qui a tout : importé
             sent.clear()
@@ -1223,7 +1248,8 @@ def selftest() -> None:
     def man_arr(target, method, path, **kw):
         man_calls.append((method, path, kw.get("params"), kw.get("json")))
         if path == "/api/v3/movie/1":
-            return {"id": 1, "title": "Lourd", "year": 2020, "titleSlug": "lourd"}
+            return {"id": 1, "title": "Lourd", "year": 2020, "titleSlug": "lourd",
+                    "originalLanguage": {"id": 1, "name": "English"}}
         if path == "/api/v3/movie/2":
             return {"id": 2, "title": "Vide", "year": 2021}
         if path == "/api/v3/movie/3":
@@ -1286,6 +1312,19 @@ def selftest() -> None:
             assert ("post", "/api/v3/release", None, {"guid": "faible", "indexerId": 1}) in man_calls
             st = load_slim_state()
             assert st["pending"]["HASHFAIBLE"]["key"] == "movie:1" and st["pending"]["HASHFAIBLE"]["title"] == "faible"
+            # profil illisible : VF gardée ; la VO vient de Radarr
+            assert st["pending"]["HASHFAIBLE"]["keep_vf"] is True
+            assert st["pending"]["HASHFAIBLE"]["original"] == "en"
+            from .engine import _slim_title_releases
+            common.arr_api = lambda target, method, path, **kw: (
+                {"formatItems": [{"name": "Language: Original + French", "score": 50}]}
+                if path == "/api/v3/qualityprofile/5" else [])
+            vo_item = {"id": 9, "qualityProfileId": 5, "originalLanguage": {"id": 21, "name": "Korean"}}
+            assert _slim_title_releases(common.RADARR, "movie", vo_item, None)[4] == {
+                "id": 9, "keep_vf": False, "original": "ko"}                 # profil VO
+            assert _slim_title_releases(common.RADARR, "season", vo_item, 2)[4] == {
+                "id": 9, "season": 2, "keep_vf": False, "original": "ko"}
+            common.arr_api = man_arr
             assert st["rejected"]["movie:1"] == [] and "movie:1" in st["checked"]
             t1 = load_slim_history()["titles"]["movie:1"]
             assert t1["result"] == "grabbed" and t1["by_hand"] and t1["release"] == "faible"
