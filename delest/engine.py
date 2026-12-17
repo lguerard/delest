@@ -23,6 +23,8 @@ from .rules import (
 
 # Vérification d'un titre : recherche, grab, alertes, rythme
 
+SLIM_VF_CF = "Language: Original + French"
+
 def _slim_grab(target, release: Dict) -> Optional[str]:
     """Grabber la release (même si l'*arr la refuse) ; renvoie son hash."""
     common.arr_api(target, "post", "/api/v3/release",
@@ -57,18 +59,22 @@ def _slim_title_releases(target, kind: str, item: Dict, season: Optional[int]):
         log(f"slim: quality profile unreadable ({exc}), keeping all content")
         profile = None
     content = slim_content(profile)
+    # langues audio exigées à l'import : comme au choix de la release (profil
+    # VO : la VF n'est pas du contenu, seule la VO compte)
+    langs = {"keep_vf": SLIM_VF_CF in content,
+             "original": media.lang_code((item.get("originalLanguage") or {}).get("name"))}
     if kind == "movie":
         files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": item["id"]}) or []
         releases = common.arr_api(target, "get", "/api/v3/release", params={"movieId": item["id"]},
                                   timeout=300) or []
-        return files, releases, content, item.get("runtime") or None, {"id": item["id"]}
+        return files, releases, content, item.get("runtime") or None, {"id": item["id"], **langs}
     files = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
                                        params={"seriesId": item["id"]}) or []
              if f.get("seasonNumber") == season]
     releases = common.arr_api(target, "get", "/api/v3/release",
                               params={"seriesId": item["id"], "seasonNumber": season},
                               timeout=300) or []
-    return files, releases, content, None, {"id": item["id"], "season": season}
+    return files, releases, content, None, {"id": item["id"], "season": season, **langs}
 
 
 def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float,
