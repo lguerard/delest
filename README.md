@@ -24,8 +24,10 @@ par-dessus l'ancien fichier.
   (santé Radarr/Sonarr), un titre dont la recherche échoue est mis de côté
   24 h, une seule alerte par souci. Animes exclus avec Sonarr v4 (il cherche
   une saison d'anime épisode par épisode : des centaines de requêtes).
-- Au plus `DELEST_MAX_PENDING` remplacements en cours ; un remplacement jamais
-  arrivé en 7 jours est abandonné.
+- Au plus `DELEST_MAX_PENDING` remplacements en cours en parallèle (3 par
+  défaut, réglable aussi dans la page et l'appli, de 1 à 10) ; plein, Délest
+  attend qu'un remplacement soit importé avant de vérifier le titre suivant.
+  Un remplacement jamais arrivé en 7 jours est abandonné.
 
 ## Imports
 
@@ -222,7 +224,7 @@ services:
 | `DELEST_RATIO` | `0.6` | taille maximale du remplacement, part de l'actuelle |
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
-| `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus |
+| `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus (réglable dans la page, 1 à 10) |
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
 | `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
 | `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |

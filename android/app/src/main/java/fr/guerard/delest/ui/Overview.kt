@@ -83,7 +83,7 @@ fun stateOf(d: Overview): Pair<String, Color> {
 fun OverviewTab(
     d: Overview, now: Double, loadError: String?,
     onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit,
-    onSubtitles: (String?) -> Unit, onRatio: (Int?) -> Unit,
+    onSubtitles: (String?) -> Unit, onRatio: (Int?) -> Unit, onMaxPending: (Int?) -> Unit,
 ) {
     val st = d.status
     val s = d.settings
@@ -123,7 +123,7 @@ fun OverviewTab(
             add { m -> SubsCard(s, onSubtitles, m) }
             add { m -> RatioCard(s, onRatio, m) }
             add { m -> ToCheckCard(d, m) }
-            add { m -> PendingCountCard(d, m) }
+            add { m -> PendingCountCard(d, onMaxPending, m) }
             add { m ->
                 StatCard(
                     "Rien de plus léger", R.drawable.ic_layers, d.titles.values.count { it.result == "nothing" }.toString(),
@@ -528,19 +528,71 @@ private fun Legend(c: Color, text: String) {
     }
 }
 
+/** Replacements in flight (grabbed, not imported yet) and how many at most, chosen here. */
 @Composable
-private fun PendingCountCard(d: Overview, modifier: Modifier) {
+private fun PendingCountCard(d: Overview, onMaxPending: (Int?) -> Unit, modifier: Modifier) {
+    val s = d.settings
     val n = d.pending.size
-    val max = maxOf(d.settings.maxPending, n)
-    StatCard("En cours", R.drawable.ic_hourglass, "$n / ${d.settings.maxPending}", "remplacements attendus", modifier) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-            repeat(max) { i ->
-                Box(
-                    Modifier.weight(1f).height(8.dp).clip(CircleShape).background(
-                        if (i < n) LocalStatus.current.warn else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ),
-                )
+    val max = maxOf(s.maxPending, n)
+    if (s.maxPendingHi < 1) {        // older server: not settable from here
+        StatCard("En cours", R.drawable.ic_hourglass, "$n / ${s.maxPending}", "remplacements attendus", modifier) {
+            PendingDots(n, max)
+        }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    val cur = s.maxPending
+    val opts = ((s.maxPendingLo..s.maxPendingHi).toList() + cur).distinct().sorted()
+    StatCard("En parallèle", R.drawable.ic_hourglass, "", null, modifier) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { open = true },
+            ) {
+                Row(
+                    Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "au plus $cur", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Ico(R.drawable.ic_chev, Modifier.padding(start = 4.dp).size(18.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                }
             }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                opts.forEach { p ->
+                    DropdownMenuItem(
+                        text = { Text("au plus $p", fontWeight = if (p == cur) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { open = false; if (p != cur) onMaxPending(p) },
+                        trailingIcon = { if (p == cur) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
+        val note = MaterialTheme.colorScheme.onSurfaceVariant
+        if (s.maxPendingOverridden) {
+            Text("$n en cours · choisi ici (.env : ${s.maxPendingEnv})", style = MaterialTheme.typography.bodySmall, color = note)
+            Text(
+                "Rétablir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onMaxPending(null) }.padding(vertical = 2.dp),
+            )
+        } else {
+            Text("$n en cours · valeur du .env", style = MaterialTheme.typography.bodySmall, color = note)
+        }
+        PendingDots(n, max)
+    }
+}
+
+@Composable
+private fun PendingDots(n: Int, max: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        repeat(max) { i ->
+            Box(
+                Modifier.weight(1f).height(8.dp).clip(CircleShape).background(
+                    if (i < n) LocalStatus.current.warn else MaterialTheme.colorScheme.surfaceContainerHighest,
+                ),
+            )
         }
     }
 }

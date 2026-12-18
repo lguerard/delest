@@ -132,6 +132,21 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setMaxPending(n: Int?) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.setMaxPending(n)
+                _state.update {
+                    it.copy(message = "En parallèle : " + if (n == null) "valeur du .env" else "$n remplacement(s) au plus")
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Réglage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     fun setSubtitles(spec: String?) {
         val api = api() ?: return
         viewModelScope.launch {

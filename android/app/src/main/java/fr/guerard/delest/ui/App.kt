@@ -304,7 +304,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
                                 onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSubtitles = vm::setSubtitles,
-                                onRatio = vm::setRatio,
+                                onRatio = vm::setRatio, onMaxPending = vm::setMaxPending,
                             )
                             Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
                             Tab.Queue -> QueueTab(d, filter, now, vm::exclude)

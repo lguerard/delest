@@ -260,6 +260,11 @@ def selftest() -> None:
             assert t["explain"]["closest"][0]["step"] == "retenue" and t["before"] == 20 * G
             slim_tick(now=2e9 + 60)                  # intervalle pas écoulé : rien
             assert sum(1 for c in calls if c[1] == "/api/v3/release") == 2
+            state.SLIM_MAX_PENDING = 1               # plein (réglé depuis la page) : rien cherché
+            slim_tick(now=2e9 + 7200)
+            assert sum(1 for c in calls if c[1] == "/api/v3/release") == 2
+            assert slim_overview(now=2e9 + 7200, refresh=True)["status"]["full"]
+            state.SLIM_MAX_PENDING, state._slim_last = state.SLIM_MAX_PENDING_ENV, 2e9
             assert slim_import("zzz", "/downloads/leger") is False   # pas un allègement
             # garde-fou : l'*arr renvoie le fichier de la bibliothèque (le bug du
             # premier allègement, qui l'importait sur lui-même) -> jamais importé
@@ -1404,12 +1409,38 @@ def selftest() -> None:
             assert "taille maximale : 50 %" in load_slim_history()["events"][0]["text"]
             assert call("/api/settings", {"ratio_pct": None})[0] == 200
             assert state.SLIM_RATIO == state.SLIM_RATIO_ENV and not _slim_settings_file().exists()
+            # remplacements en parallèle au plus, réglables depuis la page et l'appli
+            for bad in (0, 11, 2.5, "4", True, {"x": 1}):
+                code, _ = call("/api/settings", {"max_pending": bad})
+                assert code == 400, bad
+            code, _ = call("/api/settings", {"max_pending": 5, "ratio_pct": 10})
+            assert code == 400 and state.SLIM_MAX_PENDING == state.SLIM_MAX_PENDING_ENV   # tout ou rien
+            assert not _slim_settings_file().exists()
+            code, got = call("/api/settings", {"max_pending": 6})
+            assert code == 200 and got["max_pending"] == 6 and state.SLIM_MAX_PENDING == 6
+            o = slim_overview(refresh=True)["settings"]
+            assert o["max_pending"] == 6 and o["max_pending_overridden"]
+            assert o["max_pending_env"] == state.SLIM_MAX_PENDING_ENV and o["max_pending_bounds"] == [1, 10]
+            assert json.loads(_slim_settings_file().read_text()) == {"max_pending": 6}
+            state.SLIM_MAX_PENDING = 3
+            slim_settings_load()                                        # redémarrage : gardé
+            assert state.SLIM_MAX_PENDING == 6
+            assert "remplacements en parallèle : 6 au plus" in load_slim_history()["events"][0]["text"]
+            _slim_settings_file().write_text('{"max_pending": 99}')     # fichier abîmé : le .env
+            slim_settings_load()
+            assert state.SLIM_MAX_PENDING == state.SLIM_MAX_PENDING_ENV
+            _slim_settings_file().write_text('{"max_pending": 6}')
+            slim_settings_load()
+            assert call("/api/settings", {"max_pending": None})[0] == 200
+            assert state.SLIM_MAX_PENDING == state.SLIM_MAX_PENDING_ENV and not _slim_settings_file().exists()
+            assert not slim_overview(refresh=True)["settings"]["max_pending_overridden"]
             server.shutdown()
             server.server_close()
         finally:
             (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
              common.arr_api, media.SLIM_SUBTITLES) = man_saved
             state.SLIM_RATIO = state.SLIM_RATIO_ENV
+            state.SLIM_MAX_PENDING = state.SLIM_MAX_PENDING_ENV
             state._slim_ui_cache.clear()
 
     print("selftest OK")

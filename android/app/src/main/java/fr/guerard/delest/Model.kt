@@ -43,6 +43,9 @@ data class Settings(
     val checkLanguages: Boolean = true,
     /** Largest release kept, as a share of the current size; the .env value; bounds in %. */
     val ratioEnv: Double = 0.6, val ratioOverridden: Boolean = false, val ratioLo: Int = 20, val ratioHi: Int = 90,
+    /** Replacements in flight at most: the .env value, whether chosen in Délest, bounds. */
+    val maxPendingEnv: Int = 3, val maxPendingOverridden: Boolean = false,
+    val maxPendingLo: Int = 1, val maxPendingHi: Int = 10,
 )
 
 data class Status(
@@ -187,6 +190,11 @@ data class Overview(
                 checkLanguages = !s.has("check_languages") || s.isNull("check_languages") || s.optBoolean("check_languages"),
                 ratioEnv = s.dbl("ratio_env") ?: s.dbl("ratio") ?: 0.6, ratioOverridden = s.bool("ratio_overridden"),
                 ratioLo = s.arr("ratio_bounds")?.optInt(0, 20) ?: 20, ratioHi = s.arr("ratio_bounds")?.optInt(1, 90) ?: 90,
+                maxPendingEnv = (s.dbl("max_pending_env") ?: s.dbl("max_pending") ?: 3.0).toInt(),
+                maxPendingOverridden = s.bool("max_pending_overridden"),
+                // Older servers send no bounds: the card then shows the value without a menu.
+                maxPendingLo = s.arr("max_pending_bounds")?.optInt(0, 0) ?: 0,
+                maxPendingHi = s.arr("max_pending_bounds")?.optInt(1, 0) ?: 0,
             )
             val st = j.obj("status") ?: JSONObject()
             val status = Status(

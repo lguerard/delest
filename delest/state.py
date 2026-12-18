@@ -28,6 +28,8 @@ SLIM_RATIO_BOUNDS = (20, 90)           # pourcentages acceptés depuis Délest
 SLIM_RECHECK_DAYS = float(env("DELEST_RECHECK_DAYS", "14") or 14)
 SLIM_SEASON_MIN_AGE_DAYS = float(env("DELEST_SEASON_MIN_AGE_DAYS", "14") or 14)
 SLIM_MAX_PENDING = int(env("DELEST_MAX_PENDING", "3") or 3)
+SLIM_MAX_PENDING_ENV = SLIM_MAX_PENDING  # valeur du .env ; la page peut la remplacer
+SLIM_MAX_PENDING_BOUNDS = (1, 10)        # remplacements en parallèle acceptés depuis Délest
 SLIM_STATE_FILE = CONFIG_DIR / "slim_state.json"
 SLIM_PENDING_DAYS = 7
 # Formats qui disent ce qu'il y a DANS le fichier : jamais perdus en allégeant,

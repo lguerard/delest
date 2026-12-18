@@ -11,8 +11,8 @@ from .common import fmt_size, log, notify
 from .state import (
     load_slim_state, save_slim_state, _slim_alerts, SLIM_FAILED_RETRY_HOURS,
     SLIM_INDEXER_CHECKS, SLIM_INTERVAL_BOUNDS, SLIM_INTERVAL_ENV, _SLIM_LOCK,
-    SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
-    SLIM_MAX_PAUSE_HOURS, SLIM_MAX_PENDING, _slim_paused_since,
+    SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV, SLIM_MAX_PENDING_BOUNDS, SLIM_MAX_PENDING_ENV,
+    SLIM_MAX_PAUSE_HOURS, _slim_paused_since,
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
 from .rules import (
@@ -149,7 +149,7 @@ def slim_tick(now: Optional[float] = None) -> None:
                 slim_record(p.get("key"), {"at": now, "result": "lost", "label": p.get("label")},
                             f"jamais rapatrié en {SLIM_PENDING_DAYS} jours, abandonné")
         save_slim_state(st)
-    if len(st["pending"]) >= SLIM_MAX_PENDING:
+    if len(st["pending"]) >= state.SLIM_MAX_PENDING:
         return
     found: Dict = {}
     order = ["movie", "season"] if st["next"] == "movie" else ["season", "movie"]
@@ -299,7 +299,7 @@ def _slim_settings_write(**changes) -> None:
 def slim_settings_load() -> None:
     """Appliquer les réglages choisis dans Délest (ils priment sur le .env)."""
     state.SLIM_INTERVAL, media.SLIM_SUBTITLES = SLIM_INTERVAL_ENV, media.SLIM_SUBTITLES_ENV
-    state.SLIM_RATIO = SLIM_RATIO_ENV
+    state.SLIM_RATIO, state.SLIM_MAX_PENDING = SLIM_RATIO_ENV, SLIM_MAX_PENDING_ENV
     try:
         data = _slim_settings_read()
     except Exception as exc:
@@ -320,6 +320,40 @@ def slim_settings_load() -> None:
             state.SLIM_RATIO = _slim_check_ratio(data["ratio_pct"]) / 100
     except Exception as exc:
         log(f"slim: size limit setting unreadable ({exc}), using the .env value")
+    try:
+        if data.get("max_pending") is not None:
+            state.SLIM_MAX_PENDING = _slim_check_max_pending(data["max_pending"])
+    except Exception as exc:
+        log(f"slim: parallel replacements setting unreadable ({exc}), using the .env value")
+
+
+def _slim_check_max_pending(n) -> int:
+    """Pure : nombre valide de remplacements en parallèle, sinon ValueError."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or n != int(n):
+        raise ValueError("nombre entier de remplacements attendu")
+    lo, hi = SLIM_MAX_PENDING_BOUNDS
+    if not lo <= n <= hi:
+        raise ValueError(f"entre {lo} et {hi} remplacements")
+    return int(n)
+
+
+def slim_set_max_pending(n: Optional[int]) -> None:
+    """Remplacements en parallèle au plus (grabbés, pas encore importés),
+    choisi dans Délest ; None = revenir au .env. Baisser ne touche pas à
+    ceux déjà en cours : les vérifications attendent qu'il en reste moins."""
+    if n is None:
+        _slim_settings_write(max_pending=None)
+        state.SLIM_MAX_PENDING = SLIM_MAX_PENDING_ENV
+    else:
+        n = _slim_check_max_pending(n)
+        _slim_settings_write(max_pending=n)
+        state.SLIM_MAX_PENDING = n
+    _slim_ui_cache.clear()
+    log(f"slim: at most {state.SLIM_MAX_PENDING} replacements in flight, set from Délest"
+        + (" (back to the .env value)" if n is None else ""))
+    slim_record(None, {"result": "settings", "label": "Délest"},
+                f"remplacements en parallèle : {state.SLIM_MAX_PENDING} au plus"
+                + (" (valeur du .env)" if n is None else ""))
 
 
 def _slim_check_ratio(pct) -> int:

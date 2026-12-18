@@ -11,8 +11,8 @@ from .common import env, log
 from .state import (
     load_slim_history, load_slim_state, _slim_alerts, SLIM_CONTENT_MIN_SCORE,
     SLIM_FAILED_RETRY_HOURS, _SLIM_HIST_LOCK, SLIM_INTERVAL_BOUNDS,
-    SLIM_INTERVAL_ENV, _SLIM_LOCK, SLIM_MAX_PENDING, _slim_paused_since,
-    SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
+    SLIM_INTERVAL_ENV, _SLIM_LOCK, _slim_paused_since,
+    SLIM_MAX_PENDING_BOUNDS, SLIM_MAX_PENDING_ENV, SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
     SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
     slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
 )
@@ -21,8 +21,8 @@ from .rules import (
     slim_queue_order, slim_season_status,
 )
 from . import manual, media
-from .engine import (_slim_check_minutes, _slim_check_ratio, slim_set_interval, slim_set_ratio,
-                     slim_set_subtitles,
+from .engine import (_slim_check_max_pending, _slim_check_minutes, _slim_check_ratio,
+                     slim_set_interval, slim_set_max_pending, slim_set_ratio, slim_set_subtitles,
                      _slim_settings_read, slim_sonarr_v5)
 from .hooks import guard_feed_snapshot
 from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
@@ -103,7 +103,10 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
                      "check_languages": media.SLIM_CHECK_LANGUAGES,
                      "interval_bounds": list(SLIM_INTERVAL_BOUNDS),
                      "recheck_days": SLIM_RECHECK_DAYS,
-                     "max_pending": SLIM_MAX_PENDING, "season_min_age_days": SLIM_SEASON_MIN_AGE_DAYS,
+                     "max_pending": state.SLIM_MAX_PENDING, "max_pending_env": SLIM_MAX_PENDING_ENV,
+                     "max_pending_bounds": list(SLIM_MAX_PENDING_BOUNDS),
+                     "max_pending_overridden": "max_pending" in _settings_saved(),
+                     "season_min_age_days": SLIM_SEASON_MIN_AGE_DAYS,
                      "failed_retry_hours": SLIM_FAILED_RETRY_HOURS,
                      "content_min_score": SLIM_CONTENT_MIN_SCORE, "score_slack": SLIM_SCORE_SLACK},
         "status": {"last_tick": state._slim_last or None,
@@ -111,7 +114,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
                    "running": bool(state._slim_thread and state._slim_thread.is_alive()),
                    "next_kind": st["next"], "paused": dict(_slim_paused_since),
                    "alerts": dict(_slim_alerts), "errors": errors,
-                   "full": len(st["pending"]) >= SLIM_MAX_PENDING},
+                   "full": len(st["pending"]) >= state.SLIM_MAX_PENDING},
         "pending": list(st["pending"].values()),
         "rows": rows,
         "titles": hist["titles"],
@@ -235,13 +238,15 @@ def slim_ui_server(port: int):
                                                 body.get("label") or "")
                     return reply(200, {"key": body["key"], "excluded": body["excluded"],
                                        "changed": changed})
-                if not {"interval_min", "subtitle_languages", "ratio_pct"} & set(body):
-                    raise ValueError("interval_min, subtitle_languages ou ratio_pct attendu")
+                if not {"interval_min", "subtitle_languages", "ratio_pct", "max_pending"} & set(body):
+                    raise ValueError("interval_min, subtitle_languages, ratio_pct ou max_pending attendu")
                 # tout vérifié avant d'appliquer : un refus ne change rien
                 if body.get("interval_min") is not None:
                     _slim_check_minutes(body["interval_min"])
                 if body.get("ratio_pct") is not None:
                     _slim_check_ratio(body["ratio_pct"])
+                if body.get("max_pending") is not None:
+                    _slim_check_max_pending(body["max_pending"])
                 subs = body.get("subtitle_languages")
                 if subs is not None:
                     if not isinstance(subs, str) or len(subs) > 100:
@@ -253,6 +258,8 @@ def slim_ui_server(port: int):
                     slim_set_subtitles(subs)
                 if "ratio_pct" in body:
                     slim_set_ratio(body["ratio_pct"])
+                if "max_pending" in body:
+                    slim_set_max_pending(body["max_pending"])
             except ValueError as exc:      # JSONDecodeError en hérite
                 return reply(400, {"error": str(exc)})
             except Exception as exc:
@@ -262,6 +269,8 @@ def slim_ui_server(port: int):
                 out["ratio"] = state.SLIM_RATIO
             if "subtitle_languages" in body:
                 out["subtitle_languages"] = media.SLIM_SUBTITLES
+            if "max_pending" in body:
+                out["max_pending"] = state.SLIM_MAX_PENDING
             reply(200, out)
 
         def log_message(self, *args):     # pas de journal par requête
