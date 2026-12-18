@@ -25,7 +25,9 @@ old file.
   health), a title whose search fails is set aside for 24 h, one alert per
   problem. Anime is skipped with Sonarr v4 (it searches an anime season
   episode by episode: hundreds of requests).
-- At most `DELEST_MAX_PENDING` replacements in flight; a replacement that has
+- At most `DELEST_MAX_PENDING` replacements in flight at once (3 by default,
+  also set from the page and the app, 1 to 10); when full, Délest waits for
+  one to be imported before checking the next title. A replacement that has
   not arrived after 7 days is given up.
 
 ## Imports
@@ -218,7 +220,7 @@ services:
 | `DELEST_RATIO` | `0.6` | largest replacement, as a share of the current size |
 | `DELEST_RECHECK_DAYS` | `14` | delay before checking a title without a result again |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | a season that ended more recently waits |
-| `DELEST_MAX_PENDING` | `3` | replacements in flight, at most |
+| `DELEST_MAX_PENDING` | `3` | replacements in flight, at most (set from the page too, 1 to 10) |
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |
 | `DELEST_PORT` | `8098` | the page; `0` = no page |
 | `DELEST_HOOK_PORT` | `8090` (image) | the hook; `0` = no hook |

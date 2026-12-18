@@ -851,8 +851,7 @@ function renderTop() {
         h("span", { style: { width: qs / tot * 100 + "%", background: "var(--info)" } })),
       h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--accent)" } }), qm + " film(s)"),
         h("span", {}, h("i", { style: { background: "var(--info)" } }), qs + " saison(s)"))]),
-    stat("En cours", "hourglass", data.pending.length + " / " + st_.max_pending, "remplacements attendus",
-      h("div", { class: "dots" }, Array.from({ length: st_.max_pending }, (_, i) => h("span", { class: i < data.pending.length ? "on" : "" })))),
+    focused("maxpending") ? $("maxpending").closest(".stat") : pendingCard(st_, data.pending.length),
     stat("Rien de plus léger", "layers", String(nothing), "vérifiés, détail disponible"),
   ];
   $("kpis").replaceChildren(...kpis);
@@ -970,6 +969,23 @@ function ratioCard(s_) {
     h("button", { class: "linkbtn", type: "button", onclick: () => saveRatio(null) }, "rétablir"));
   else note.push("de la taille actuelle, au plus · valeur du .env");
   return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("down"), "Taille maximale"), sel, h("div", { class: "d" }, note));
+}
+
+function pendingCard(s_, n) {
+  // Remplacements en parallèle au plus (grabbés, pas encore importés) : plus haut = plus de
+  // téléchargements à la fois sur la seedbox, les vérifications attendent quand c'est plein.
+  const cur = s_.max_pending, [lo, hi] = s_.max_pending_bounds || [1, 10];
+  const opts = [...new Set([...Array.from({ length: hi - lo + 1 }, (_, i) => lo + i), cur])].sort((a, b) => a - b);
+  const sel = h("select", { "aria-label": "Remplacements en parallèle au plus", id: "maxpending",
+    onchange: (e) => saveMaxPending(Number(e.target.value)) },
+    opts.map((m) => h("option", { value: String(m), selected: m === cur ? "selected" : null }, "au plus " + m)));
+  const note = [n + " en cours · "];
+  if (s_.max_pending_overridden) note.push("choisi ici (.env : " + s_.max_pending_env + ") · ",
+    h("button", { class: "linkbtn", type: "button", onclick: () => saveMaxPending(null) }, "rétablir"));
+  else note.push("valeur du .env");
+  return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("hourglass"), "En parallèle"), sel,
+    h("div", { class: "d" }, note),
+    h("div", { class: "dots" }, Array.from({ length: Math.max(cur, n) }, (_, i) => h("span", { class: i < n ? "on" : "" }))));
 }
 
 const SUBS = [["fr", "Français"], ["*", "Tous"], ["", "Aucun"]];
@@ -1161,6 +1177,7 @@ async function post(url, body, what) {
 function saveExclude(key, excluded, label) { post("api/exclude", { key: key, excluded: excluded, label: label }, "Exclusion"); }
 function saveInterval(minutes) { post("api/settings", { interval_min: minutes }, "Réglage"); }
 function saveRatio(p) { post("api/settings", { ratio_pct: p }, "Réglage"); }
+function saveMaxPending(n) { post("api/settings", { max_pending: n }, "Réglage"); }
 function saveSubs(spec) { post("api/settings", { subtitle_languages: spec }, "Réglage"); }
 
 async function load(refresh) {
@@ -1198,7 +1215,7 @@ applyTheme();
 $("refresh").addEventListener("click", () => load(true));
 $("q").addEventListener("input", render);
 load(false);
-const typing = () => document.activeElement && (["rhythm", "subs", "ratio"].includes(document.activeElement.id) ||
+const typing = () => document.activeElement && (["rhythm", "subs", "ratio", "maxpending"].includes(document.activeElement.id) ||
   ($("view").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)));
 setInterval(() => { if (!typing()) load(false); }, 60000);
 setInterval(() => { if (data && !typing()) renderTop(); }, 15000);

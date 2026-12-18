@@ -39,6 +39,12 @@ class Api(private val base: String) {
         Unit
     }
 
+    /** Replacements in flight at most; null puts back the .env value. */
+    suspend fun setMaxPending(n: Int?) = withContext(Dispatchers.IO) {
+        call("POST", "/api/settings", JSONObject().put("max_pending", n ?: JSONObject.NULL))
+        Unit
+    }
+
     /** Subtitles required on import ("fr", "*", ""); null puts back the .env value. */
     suspend fun setSubtitles(spec: String?) = withContext(Dispatchers.IO) {
         call("POST", "/api/settings", JSONObject().put("subtitle_languages", spec ?: JSONObject.NULL))
