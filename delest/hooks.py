@@ -8,7 +8,7 @@ from typing import Dict, Optional
 
 from . import state
 from .common import env, log
-from .importer import SlimUnverifiable, slim_import_result, slim_pending_hashes
+from .importer import SlimUnverifiable, slim_import_result, slim_pending_hashes, slim_pending_since
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +71,13 @@ def guard_feed_snapshot(now: Optional[float] = None) -> Optional[Dict]:
     return {**snap, "received": at, "stale": now - at > GUARD_FEED_STALE_MINUTES * 60}
 
 
+def _pending_reply() -> Dict:
+    """Remplacements attendus, et l'heure de leur grab (``pending_since``) :
+    flood-sync rapatrie de nouveau un torrent déjà rapatrié une fois par
+    grab, pas une fois pour toutes."""
+    return {"pending": slim_pending_hashes(), "pending_since": slim_pending_since()}
+
+
 def hook_server(port: int):
     """``POST /hook/sync`` ``{"seedbox_guard": {...}}`` -> ``{"pending": [...]}`` ;
     ``POST /hook/import`` ``{"hash", "path"}`` -> ``{"imported": bool, "pending": [...]}``."""
@@ -107,7 +114,7 @@ def hook_server(port: int):
                         raise ValueError("seedbox_guard : objet attendu")
                     if guard is not None:
                         _guard_feed_store(guard, time.time())
-                    return self._reply(200, {"pending": slim_pending_hashes()})
+                    return self._reply(200, _pending_reply())
                 hash_, path = body.get("hash"), body.get("path")
                 if not isinstance(hash_, str) or not _HOOK_HASH.match(hash_):
                     raise ValueError("hash attendu")
@@ -117,7 +124,7 @@ def hook_server(port: int):
                 # d'import normal), « rejected » pour qu'il le supprime
                 done = slim_import_result(hash_, folder=path)
                 return self._reply(200, {"imported": bool(done), "rejected": done == "rejected",
-                                         "pending": slim_pending_hashes()})
+                                         **_pending_reply()})
             except ValueError as exc:      # JSONDecodeError en hérite
                 return self._reply(400, {"error": str(exc)})
             except SlimUnverifiable as exc:  # attend : le rapatrieur réessaie

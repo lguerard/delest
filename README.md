@@ -43,8 +43,8 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
 
   | Requête | Réponse |
   |---|---|
-  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes]}` |
-  | `POST /hook/sync` `{"seedbox_guard": {...}}` (facultatif) | `{"pending": [hashes]}` |
+  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes], "pending_since": {hash: grab}}` |
+  | `POST /hook/sync` `{"seedbox_guard": {...}}` (facultatif) | `{"pending": [hashes], "pending_since": {hash: grab}}` |
 
   `imported: false` : pas un remplacement attendu, l'import normal suit.
   `rejected: true` (avec `imported: true`) : le remplacement perdrait une
@@ -52,7 +52,10 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
   supprimé. Une erreur 503 : langues invérifiables pour l'instant, le
   remplacement reste attendu (à reproposer plus tard).
   `pending` : les remplacements attendus, pour les retenir si Délest ne
-  répond plus. `seedbox_guard` : l'état du garde-fou de place de la seedbox,
+  répond plus. `pending_since` : l'heure (epoch) du grab de chacun ; un
+  torrent déjà rapatrié autrefois est à rapatrier de nouveau une fois par
+  grab (la même release retentée plus tard est un nouveau grab).
+  `seedbox_guard` : l'état du garde-fou de place de la seedbox,
   affiché dans la page (sans nouvelles depuis 15 min, elle le dit).
 
 Les deux voies peuvent tourner ensemble : un remplacement n'est importé

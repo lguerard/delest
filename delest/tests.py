@@ -608,11 +608,12 @@ def selftest() -> None:
             guard = {"enabled": True, "state": "ok", "detail": "", "margin_gb": 15,
                      "disks": [{"free_gb": 120.5}], "waiting": ["Dune"]}
             assert guard_feed_snapshot() is None                     # pas encore de flood-sync
-            assert hpost("/hook/sync", {"seedbox_guard": guard}) == (200, {"pending": ["AAAA1111"]})
+            assert hpost("/hook/sync", {"seedbox_guard": guard}) == \
+                (200, {"pending": ["AAAA1111"], "pending_since": {"AAAA1111": 1}})
             snap = guard_feed_snapshot()
             assert snap["waiting"] == ["Dune"] and snap["stale"] is False
             assert guard_feed_snapshot(now=time.time() + 16 * 60)["stale"] is True
-            assert hpost("/hook/sync", {}) == (200, {"pending": ["AAAA1111"]})   # sans garde-fou
+            assert hpost("/hook/sync", {})[1]["pending"] == ["AAAA1111"]   # sans garde-fou
             assert guard_feed_snapshot()["waiting"] == ["Dune"]
             # gardé sur disque : un redémarrage de Délest montre le dernier état connu
             _guard_feed.update(snapshot=None, at=None, loaded=False)
@@ -620,9 +621,9 @@ def selftest() -> None:
             assert snap["disks"] == [{"free_gb": 120.5}] and snap["stale"] is False
             assert guard_feed_snapshot(now=time.time() + 16 * 60)["stale"] is True
             assert hpost("/hook/import", {"hash": "aaaa1111", "path": "/downloads/Lourd"}) == \
-                (200, {"imported": True, "rejected": False, "pending": []})
+                (200, {"imported": True, "rejected": False, "pending": [], "pending_since": {}})
             assert hpost("/hook/import", {"hash": "eeee5555", "path": "/downloads/X"}) == \
-                (200, {"imported": False, "rejected": False, "pending": []})
+                (200, {"imported": False, "rejected": False, "pending": [], "pending_since": {}})
             for route, bad in (("/hook/import", {"hash": "a/b", "path": "/x"}),
                                ("/hook/import", {"hash": "aaaa1111", "path": "relative"}),
                                ("/hook/import", {"hash": "aaaa1111"}),
@@ -881,7 +882,7 @@ def selftest() -> None:
             new_file["path"] = str(t / "a.mkv")
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
             got = hook_post({"hash": "abcd1234", "path": str(t)})
-            assert got == (200, {"imported": True, "rejected": True, "pending": []}), got
+            assert got == (200, {"imported": True, "rejected": True, "pending": [], "pending_since": {}}), got
             new_file["path"] = str(t / "absent.mkv")
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
             code, body = hook_post({"hash": "abcd1234", "path": str(t)})
