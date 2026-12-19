@@ -44,8 +44,8 @@ import (`ManualImport` command), in one of two ways:
 
   | Request | Response |
   |---|---|
-  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes]}` |
-  | `POST /hook/sync` `{"seedbox_guard": {...}}` (optional) | `{"pending": [hashes]}` |
+  | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes], "pending_since": {hash: grab}}` |
+  | `POST /hook/sync` `{"seedbox_guard": {...}}` (optional) | `{"pending": [hashes], "pending_since": {hash: grab}}` |
 
   `imported: false`: not an expected replacement, the normal import follows.
   `rejected: true` (with `imported: true`): the replacement would lose a
@@ -53,7 +53,9 @@ import (`ManualImport` command), in one of two ways:
   503 error: languages cannot be checked yet, the replacement is still
   expected (hand it over again later).
   `pending`: the expected replacements, so the caller can hold them back
-  while Délest does not answer. `seedbox_guard`: the state of the seedbox's
+  while Délest does not answer. `pending_since`: when each was grabbed
+  (epoch); a torrent fetched before is to be fetched again once per grab
+  (the same release retried later is a new grab). `seedbox_guard`: the state of the seedbox's
   disk-space guard, shown on the page (after 15 min without news, the page
   says so).
 

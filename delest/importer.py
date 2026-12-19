@@ -369,6 +369,25 @@ def slim_pending_hashes() -> list:
         return sorted(load_slim_state()["pending"])
 
 
+def slim_pending_since() -> Dict[str, int]:
+    """Heure du grab de chaque remplacement attendu (pour le hook).
+
+    flood-sync ne rapatrie de nouveau un torrent déjà rapatrié qu'une fois
+    par grab : la même release reprise plus tard (« retenter les releases
+    écartées ») est un nouveau grab, à rapatrier encore (La Folie des
+    grandeurs, 17/12/2026 : attendue à 100 % sans jamais revenir).
+    """
+    with _SLIM_LOCK:
+        pending = load_slim_state()["pending"]
+    out = {}
+    for h, p in pending.items():
+        try:
+            out[h] = int(p.get("since") or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 # Import depuis la file d'attente de l'*arr : un remplacement téléchargé par
 # son client est bloqué (« pas une amélioration ») ; Délest l'importe par son
 # hash. Sans effet quand un hook (flood-sync) s'en charge : la file ne voit
