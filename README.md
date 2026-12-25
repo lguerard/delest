@@ -151,7 +151,7 @@ fois par titre.
 est la version cinéma et dont une version plus longue (extended, director's
 cut, uncut, final cut… ou « version longue » dans le nom) existe chez les
 indexeurs, avec la même résolution ou mieux et le même contenu (VF, HDR…).
-Une notification par film. « Choisir… » relance la recherche du film et
+Une notification par version trouvée (une seule fois). « Choisir… » relance la recherche du film et
 propose ces versions, même plus lourdes ; celle prise remplace l'ancien
 fichier après la vérification des langues, et Délest ne revient ensuite jamais
 à la version cinéma. Sans choix, il ne prend une version longue que si elle

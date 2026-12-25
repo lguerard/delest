@@ -1564,10 +1564,21 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             assert o["events"][0]["result"] == "long" and "movie:3" not in o["titles"]
             # revu : signalé une seule fois ; masqué : plus dans la liste ni notifié
             longcuts.long_note("movie:1", movies[0], [movies[0]["movieFile"]], rels, None, 120, now=now + 9)
+            assert len(told) == 2 and len(told[0]) == 4                 # priorité normale : elle sonne
+            # disparue puis revenue : pas redite ; un autre montage qui sort : si
+            f3 = [movies[2]["movieFile"]]
+            longcuts.long_note("movie:3", movies[2], f3, [], None, 120, now=now + 10)
+            longcuts.long_note("movie:3", movies[2], f3, rels, None, 120, now=now + 11)
             assert len(told) == 2
+            redux = rels + [cut("nouvelle", 27, 4800, "Redux", rej=[same])]
+            for _ in range(2):
+                longcuts.long_note("movie:3", movies[2], f3, redux, None, 120, now=now + 12)
+            assert len(told) == 3 and "redux : 27.0 Go" in told[2][2] and "nouvelle" in told[2][2]
             assert longcuts.long_hide("movie:3", True) and not longcuts.long_hide("movie:3", True)
             o = slim_overview(refresh=True)["long"]
             assert [e["key"] for e in o["items"]] == ["movie:1"] and o["hidden"][0]["label"] == "Connu (2003)"
+            longcuts.long_note("movie:3", movies[2], f3, [cut("dc", 27, 4800, "Final Cut", rej=[same])], None, 120)
+            assert len(told) == 3                                       # masqué : rien
             assert longcuts.long_hide("movie:3", False)
             for bad in (("series:1", True), ("movie:x", True), (None, True), ("movie:1", "oui")):
                 try:
