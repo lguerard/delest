@@ -50,8 +50,8 @@ import fr.guerard.delest.every
 import fr.guerard.delest.formats
 import kotlin.math.abs
 
-// « Versions longues » : movies owned in their theatrical cut that also exist
-// in a longer one. « Choisir… » searches the movie again, then « Prendre ».
+// « Versions longues » : movies that exist in a longer cut, or in another
+// cut than the long one owned. « Choisir… » searches the movie again, then « Prendre ».
 
 @Composable
 fun LongCutsScreen(d: Overview, filter: Filter, now: Double, vm: DelestViewModel, onChoose: (Item) -> Unit) {
@@ -65,8 +65,9 @@ fun LongCutsScreen(d: Overview, filter: Filter, now: Double, vm: DelestViewModel
         item(key = "scan") { ScanCard(l, vm::setLongScan) }
         item(key = "intro") {
             Meta(
-                "Films que tu as en version cinéma et qui existent en version plus longue, avec la même résolution " +
-                    "(ou mieux), la même VF et le même HDR que ton fichier. Délest ne prend jamais seul une version " +
+                "Films qui existent en version longue, ou dans un autre montage que la version longue que tu as déjà, " +
+                    "avec la même résolution (ou mieux), la même VF et le même HDR que ton fichier. Les indexeurs ne " +
+                    "donnent pas la durée : Délest la vérifie à l'arrivée et écarte une version plus courte. Il ne prend jamais seul une version " +
                     "plus lourde : c'est toi qui choisis.",
                 Modifier.padding(horizontal = 4.dp),
             )
@@ -158,10 +159,11 @@ private fun LongCard(l: LongItem, now: Double, vm: DelestViewModel, onChoose: (I
                 }
                 Meta("${l.count} release(s) · vue(s) " + ago(l.seen, now))
                 Text(
-                    "La mieux notée : ${bytes(best.size)} (l'actuel : ${bytes(l.before)}, " +
+                    "Proposée : ${bytes(best.size)} (l'actuel : ${bytes(l.before)}, " +
                         (if (diff >= 0) "+" else "−") + bytes(abs(diff)) + ")",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                l.current?.let { Meta("Tu as : $it") }
                 ReleaseText(best.title)
                 val meta = listOfNotNull(
                     best.indexer, best.resolution?.let { "${it}p" },

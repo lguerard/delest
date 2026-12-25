@@ -147,9 +147,10 @@ data class UmLookup(
     }
 }
 
-/** A movie owned in its theatrical cut that also exists in a longer one; [rows]: best first. */
+/** A movie that exists in a longer (or another long) cut; [rows]: best first, [current]: the cut owned. */
 data class LongItem(
     val movie: Item, val before: Double, val seen: Double?, val count: Int, val rows: List<SearchRel>,
+    val current: String? = null,
 )
 
 /** Longer cuts found (delest/longcuts.py, long_overview) and the pace of their own search. */
@@ -262,6 +263,7 @@ data class Overview(
                                 movie = item(it, null), before = it.dbl("before") ?: 0.0, seen = it.dbl("seen"),
                                 count = (it.dbl("count") ?: 0.0).toInt(),
                                 rows = it.arr("rows").objects().map(SearchRel::parse),
+                                current = it.str("current"),
                             )
                         }.filter { it.rows.isNotEmpty() },
                         hidden = l.arr("hidden").objects().map { item(it, null) },
@@ -329,7 +331,7 @@ data class SearchRel(
     val auto: Boolean,
     /** Already rejected once for its languages (proposed again: they are checked on import). */
     val rejectedBefore: Boolean,
-    /** Longer cuts it names, when the current file is the theatrical one: pickable even if heavier. */
+    /** Longer cuts it names, when the current file is another cut: pickable even if heavier. */
     val long: List<String> = emptyList(),
 ) {
     companion object {

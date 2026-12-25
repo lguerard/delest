@@ -292,6 +292,51 @@ def slim_long_kinds(r: Dict) -> list:
     return [name for c, name in SLIM_LONG_CUTS.items() if c in cuts]
 
 
+# Trois noms du même montage, selon l'éditeur.
+_LONG_SAME = {"unrated": "uncut", "non censurée": "uncut"}
+
+
+def slim_new_kinds(kinds, have) -> list:
+    """Pure : les versions de ``kinds`` absentes de ``have``."""
+    known = {_LONG_SAME.get(k, k) for k in have}
+    return [k for k in kinds if _LONG_SAME.get(k, k) not in known]
+
+
+def slim_long_have(files: list, runtime: Optional[float]) -> Optional[Set[str]]:
+    """Pure : les versions longues que sont déjà les fichiers d'un film.
+
+    Vide pour la version cinéma (ou une « édition spéciale » qui n'est pas
+    plus longue). None quand le fichier est plus long, ou pourrait l'être,
+    sans que son nom dise laquelle : une release serait peut-être la même.
+    """
+    kinds = set()
+    for f in files:
+        name = f.get("sceneName") or str(f.get("relativePath") or "").rsplit("/", 1)[-1]
+        kinds |= set(slim_long_kinds({"edition": f.get("edition"), "title": name}))
+    long_cut, _, minutes = _slim_cut(files, runtime)
+    if kinds or not long_cut:
+        return kinds
+    normal = runtime and 0 < minutes < runtime + max(SLIM_LONG_CUT_MINUTES, SLIM_LONG_CUT_SHARE * runtime)
+    return set() if normal else None
+
+
+def hours_text(minutes: float) -> str:
+    """Pure : 192.4 -> « 3 h 12 »."""
+    return f"{round(minutes) // 60} h {round(minutes) % 60:02d}"
+
+
+def slim_current_cut(files: list, runtime: Optional[float]) -> str:
+    """Pure : ce qu'est le fichier actuel : « version longue, 3 h 12 au lieu de 2 h 24 sur TMDb »."""
+    have = slim_long_have(files, runtime)
+    minutes = _slim_cut(files, runtime)[2]
+    kinds = [k for k in SLIM_LONG_CUTS.values() if k in (have or ())]
+    text = ", ".join(kinds) or "version cinéma"
+    if minutes:
+        text += f", {hours_text(minutes)}" + (
+            f" au lieu de {hours_text(runtime)} sur TMDb" if kinds and runtime else "")
+    return text
+
+
 # Étapes du tri d'une release (_slim_verdict), de la première écartée à la
 # retenue : plus l'étape est haute, plus la release est passée près.
 SLIM_STAGES = {1: "refusée par Radarr/Sonarr", 2: "pas un pack de la saison",
@@ -455,26 +500,33 @@ def slim_why_not(releases: list, files: list, season: Optional[int] = None,
             f"({pct:.0%} de l'actuel), il faut <= {state.SLIM_RATIO:.0%}")
 
 
+SLIM_LONG_HEAVY = 1.5                # au-delà de cette part de l'actuel : après les autres
+
+
 def slim_long_rows(releases: list, files: list, content: Optional[Set[str]] = None,
                    runtime: Optional[float] = None, rejected=None) -> list:
-    """Pure : les versions longues d'un film dont le fichier est en version cinéma.
+    """Pure : les versions longues d'un film que le fichier actuel n'est pas.
 
     Même résolution ou mieux et même contenu (VF, HDR...) que l'actuel, à
     n'importe quelle taille : c'est un choix de l'utilisateur, pas un
     allègement. Une release que l'*arr refuse seulement pour sa taille
     maximale (calculée sur la durée de la version cinéma) reste proposée,
-    avec la raison. La mieux notée d'abord, puis la plus légère. Vide quand
-    l'actuel est déjà une version longue.
+    avec la raison. D'abord celles à peine plus lourdes que l'actuel
+    (SLIM_LONG_HEAVY), la mieux notée en tête, puis la plus légère. Quand
+    l'actuel est déjà une version longue : les autres montages seulement (un
+    director's cut face à un extended) -- leur durée n'est connue d'aucun
+    indexeur -- et rien si son nom ne dit pas laquelle (voir slim_long_have).
     """
     ctx = _slim_context(releases, files, None, content, runtime)
-    if not ctx or ctx["long_cut"]:
+    have = slim_long_have(files, runtime) if ctx else None
+    if have is None:
         return []
     rejected, rows = set(rejected or ()), []
     for r in releases:
         kinds = slim_long_kinds(r)
         reasons = [] if r.get("approved") else [str(x) for x in r.get("rejections") or []]
         too_big = [x for x in reasons if "larger than maximum" in x.lower()]
-        if not kinds or r.get("title") in rejected or not r.get("size") \
+        if not slim_new_kinds(kinds, have) or r.get("title") in rejected or not r.get("size") \
                 or not (r.get("approved") or reasons) \
                 or not _slim_rejection_ok([x for x in reasons if x not in too_big]) \
                 or _resolution(r) < ctx["res_now"] or ctx["keep"] - _cf_names(r):
@@ -492,7 +544,7 @@ def slim_long_rows(releases: list, files: list, content: Optional[Set[str]] = No
             "languages": [x.get("name") for x in r.get("languages") or []
                           if isinstance(x, dict) and x.get("name")],
             "seeders": r.get("seeders")})
-    return sorted(rows, key=lambda x: (-x["score"], x["size"]))
+    return sorted(rows, key=lambda x: (x["size"] > SLIM_LONG_HEAVY * ctx["size_now"], -x["score"], x["size"]))
 
 
 def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
@@ -507,8 +559,8 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
     l'actuel ; le reste (taille exacte, score) est le choix de l'utilisateur. Une release déjà
     écartée après téléchargement (``rejected``) reste proposée : les langues
     sont de toute façon vérifiées à l'import. ``auto`` : celle que Délest
-    prendrait seul. ``long`` : pour un film en version cinéma, les versions
-    longues que nomme la release (voir slim_long_rows) ; proposée même plus
+    prendrait seul. ``long`` : pour un film, les versions longues que nomme
+    la release et que l'actuel n'est pas (voir slim_long_rows) ; proposée même plus
     lourde.
     """
     ctx = _slim_context(releases, files, season, content, runtime)

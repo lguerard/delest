@@ -28,8 +28,9 @@ par-dessus l'ancien fichier.
   défaut, réglable aussi dans la page et l'appli, de 1 à 10) ; plein, Délest
   attend qu'un remplacement soit importé avant de vérifier le titre suivant.
   Un remplacement jamais arrivé en 7 jours est abandonné.
-- **Versions longues signalées** : les films en version cinéma qui existent en
-  version longue sont listés dans la page, à prendre ou non (voir plus bas).
+- **Versions longues signalées** : les films qui existent en version longue,
+  ou dans un autre montage que la version longue déjà là, sont listés dans la
+  page, à prendre ou non (voir plus bas).
 
 ## Imports
 
@@ -147,16 +148,21 @@ condition qu'elle soit plus légère que l'actuelle ; elle arrive et remplace
 l'ancien fichier comme les autres, langues vérifiées à l'import. Une à la
 fois par titre.
 
-**Versions longues** : l'onglet du même nom liste les films dont le fichier
-est la version cinéma et dont une version plus longue (extended, director's
-cut, uncut, final cut… ou « version longue » dans le nom) existe chez les
-indexeurs, avec la même résolution ou mieux et le même contenu (VF, HDR…).
-Une notification par version trouvée (une seule fois). « Choisir… » relance la recherche du film et
+**Versions longues** : l'onglet du même nom liste les films dont une version
+longue que le fichier n'est pas (extended, director's cut, uncut, final cut…
+ou « version longue » dans le nom) existe chez les indexeurs, avec la même
+résolution ou mieux et le même contenu (VF, HDR…). Une notification par
+version trouvée (une seule fois). « Choisir… » relance la recherche du film et
 propose ces versions, même plus lourdes ; celle prise remplace l'ancien
 fichier après la vérification des langues, et Délest ne revient ensuite jamais
 à la version cinéma. Sans choix, il ne prend une version longue que si elle
 est nettement plus légère, comme n'importe quel allègement. « masquer » : ne
-plus signaler ce film. Les versions longues sont repérées pendant les
+plus signaler ce film. Pour un film déjà en version longue, ce sont les autres
+montages (un director's cut face à un extended) : aucun indexeur ne donne leur
+durée, Délest la lit donc dans le fichier arrivé et écarte une version plus
+courte que l'actuelle ; rien n'est signalé si le nom du fichier ne dit pas
+quelle version il est. Une fois un montage choisi et arrivé, ceux laissés de
+côté ne sont plus reproposés. Les versions longues sont repérées pendant les
 vérifications habituelles, sans requête de plus, et par une recherche à part
 pour les films que Délest ne vérifie pas (déjà légers) : un film toutes les
 `DELEST_LONG_SCAN_MINUTES`, les plus connus d'abord, chacun revu après 60
