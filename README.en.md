@@ -150,7 +150,7 @@ on import. One at a time per title.
 theatrical cut and for which the indexers have a longer one (extended,
 director's cut, uncut, final cut…, or "version longue" in the name), at the
 same resolution or better and with the same content (French audio, HDR…). One
-notification per movie. "Choisir…" searches the movie again and offers those
+notification per cut found (once). "Choisir…" searches the movie again and offers those
 cuts, even heavier ones; the one taken replaces the old file once its
 languages are checked, and Délest never goes back to the theatrical cut.
 Without a choice, it only takes a longer cut when it is much lighter, like any

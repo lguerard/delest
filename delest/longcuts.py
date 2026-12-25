@@ -34,13 +34,14 @@ def _long_file() -> Path:
 
 
 def long_load() -> Dict:
-    """``seen`` (clé -> heure), ``found`` (clé -> releases), ``hidden``, ``last``."""
+    """``seen`` (clé -> heure), ``found`` (clé -> releases), ``hidden``,
+    ``told`` (clé -> versions déjà notifiées), ``last``."""
     try:
         d = json.loads(_long_file().read_text())
         d = d if isinstance(d, dict) else {}
     except Exception:
         d = {}
-    for k in ("seen", "found", "hidden"):
+    for k in ("seen", "found", "hidden", "told"):
         if not isinstance(d.get(k), dict):
             d[k] = {}
     d.setdefault("last", 0)
@@ -59,7 +60,9 @@ def long_note(key: str, item: Dict, files: list, releases: list, content, runtim
               rejected=None, now: Optional[float] = None) -> int:
     """Noter les versions longues vues dans les releases d'un film ; jamais bloquant.
 
-    Une notification la première fois, sauf film masqué.
+    Une notification par version (extended, director's cut...) encore jamais
+    signalée pour ce film, même si elle disparaît puis revient ; rien pour un
+    film masqué.
 
     Returns
     -------
@@ -81,18 +84,24 @@ def long_note(key: str, item: Dict, files: list, releases: list, content, runtim
                     "seen": now, "file": files[0].get("id"),
                     "before": sum(f.get("size") or 0 for f in files),
                     "count": len(rows), "rows": rows[:LONG_KEPT]}
-            new = bool(rows) and not prev and key not in d["hidden"]
+            told = d["told"].get(key) or [k for r in (prev or {}).get("rows") or [] for k in r.get("long") or []]
+            kinds = list(dict.fromkeys(k for r in rows for k in r["long"]))
+            new = [] if key in d["hidden"] else [k for k in kinds if k not in told]
+            if new or told:
+                d["told"][key] = list(dict.fromkeys([*told, *new]))
             _long_save(d)
         _slim_ui_cache.clear()
         if new:
-            best, kinds = rows[0], ", ".join(rows[0]["long"])
+            best = next(r for r in rows if set(r["long"]) & set(new))
+            kinds = ", ".join(new)
             text = (f"existe en {kinds} : {best['title']} ({fmt_size(best['size'])}, "
                     f"l'actuel fait {fmt_size(sum(f.get('size') or 0 for f in files))})")
             log(f"slim: {label}: {len(rows)} longer cut(s) available, e.g. '{best['title']}'")
             slim_record(None, {"at": now, "result": "long", "label": label}, text)
             notify("slim", "Version longue disponible",
-                   f"{label}\n{kinds} : {fmt_size(best['size'])}\n{best['title']}\n"
-                   "À choisir dans Délest, rien n'est remplacé sans toi.", ("clapper",), 2)
+                   f"{label}\n{kinds} : {fmt_size(best['size'])} (l'actuel : "
+                   f"{fmt_size(sum(f.get('size') or 0 for f in files))})\n{best['title']}\n"
+                   "À choisir dans Délest, rien n'est remplacé sans toi.", ("clapper",))
         return len(rows)
     except Exception as exc:
         log(f"slim: longer cuts of {key} not noted ({exc})")
@@ -166,7 +175,7 @@ def long_tick(now: Optional[float] = None) -> Optional[str]:
             for key in [k for k, e in d["found"].items() if now_files.get(k) != e.get("file")]:
                 del d["found"][key]
                 d["seen"].pop(key, None)
-            for part in ("seen", "hidden"):
+            for part in ("seen", "hidden", "told"):
                 for key in [k for k in d[part] if k not in known]:
                     del d[part][key]
             _long_save(d)
