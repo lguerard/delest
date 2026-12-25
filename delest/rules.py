@@ -275,20 +275,41 @@ SLIM_LONG_CUTS = {"extended": "version longue", "directors": "director's cut", "
                   "unrated": "unrated", "uncensored": "non censurée", "final": "final cut",
                   "ultimate": "ultimate cut", "redux": "redux", "assembly": "assembly cut",
                   "recut": "recut"}
-# Ce que Radarr n'extrait pas comme édition : les mots français, après l'année
-# (avant, c'est le titre du film).
-_LONG_FR = re.compile(r"\b(?:19|20)\d\d\b.*?\b(?:(version[ ._-]longue)|(non[ ._-]censur[eé]e?))\b", re.I)
+# Le titre lui-même, lu après l'année (avant, c'est le nom du film) : Radarr
+# n'en tire une édition que pour certains mots anglais (« Director.Cut » sans
+# s, « DC » ou « VERSION LONGUE » lui échappent).
+_AFTER_YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)(.*)", re.S)
+_LONG_TITLE = [(cut, re.compile(rf"(?<![^\W_])(?:{words})(?![^\W_])")) for cut, words in (
+    ("extended", r"extended|(?:version|edition|édition|v)[ ._-]?(?:longue|integrale|intégrale|etendue|étendue)"
+                 r"|(?:edition|édition|version)[ ._-]rallong[eé]e"),
+    ("directors", r"director'?s?[ ._-]?(?:cut|edition|version)|montage[ ._-]du[ ._-]r[eé]alisateur"
+                  r"|version[ ._-](?:du[ ._-])?r[eé]alisateur"),
+    ("uncut", r"uncut"), ("unrated", r"unrated"),
+    ("uncensored", r"uncensored|(?:version[ ._-])?non[ ._-]censur[eé]e?"),
+    ("final", r"final[ ._-]cut"), ("ultimate", r"ultimate[ ._-](?:cut|edition|version)"),
+    ("redux", r"redux"), ("assembly", r"assembly[ ._-]cut"), ("recut", r"recut"))]
+_DC = re.compile(r"(?<![^\W_])(?<!-)DC(?![^\W_])")   # director's cut : en capitales, pas le groupe « -DC »
+_THEATRICAL = re.compile(r"theatrical|(?:version|montage)[ ._-]cin[eé]ma")
+
+
+def _title_cuts(title: str) -> Set[str]:
+    """Pure : les versions longues que nomme un titre, après l'année ; vide aussi
+    quand il se dit version cinéma."""
+    m = _AFTER_YEAR.search(title)
+    after = m.group(1) if m else ""
+    low = after.lower().replace("\u2019", "'")
+    if _THEATRICAL.search(low):
+        return set()
+    return {cut for cut, words in _LONG_TITLE if words.search(low)} | ({"directors"} if _DC.search(after) else set())
 
 
 def slim_long_kinds(r: Dict) -> list:
-    """Pure : les versions longues que nomme une release ([] : aucune)."""
+    """Pure : les versions longues que nomme une release ([] : aucune) : son
+    titre d'abord, puis l'édition qu'en a tirée Radarr."""
     edition, title = str(r.get("edition") or ""), str(r.get("title") or "")
-    if "theatrical" in edition.lower():
+    if "theatrical" in edition.lower() or _THEATRICAL.search(title.lower()):
         return []
-    cuts = {c for c in _cut_key(edition) if c in SLIM_LONG_CUTS}
-    fr = _LONG_FR.search(title)
-    if fr:
-        cuts.add("extended" if fr.group(1) else "uncensored")
+    cuts = _title_cuts(title) | _cut_key(edition)
     return [name for c, name in SLIM_LONG_CUTS.items() if c in cuts]
 
 
@@ -311,8 +332,10 @@ def slim_long_have(files: list, runtime: Optional[float]) -> Optional[Set[str]]:
     """
     kinds = set()
     for f in files:
-        name = f.get("sceneName") or str(f.get("relativePath") or "").rsplit("/", 1)[-1]
-        kinds |= set(slim_long_kinds({"edition": f.get("edition"), "title": name}))
+        # tous les noms qu'il a eus : celui de la release dit la version quand
+        # Radarr l'a renommé sans elle
+        for name in ("", f.get("sceneName"), f.get("originalFilePath"), f.get("relativePath")):
+            kinds |= set(slim_long_kinds({"edition": f.get("edition"), "title": name}))
     long_cut, _, minutes = _slim_cut(files, runtime)
     if kinds or not long_cut:
         return kinds

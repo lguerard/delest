@@ -1491,6 +1491,16 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             ("Special Edition", "x", []), ("Remastered", "x", []), ("Despecialized", "x", []),
             ("", "Film.2003.VERSION.LONGUE.MULTi.2160p", ["version longue"]),
             ("", "Film.2003.Version.non.censuree.MULTi", ["non censurée"]),
+            # le titre seul, là où Radarr n'extrait rien
+            ("", "Film.2003.Director.Cut.MULTi.2160p", ["director's cut"]), ("", "Film (2003) Director\u2019s Cut", ["director's cut"]),
+            ("", "Film.2003.DC.MULTi.1080p", ["director's cut"]), ("", "Film_2003_EXTENDED_MULTi", ["version longue"]),
+            ("", "Film.2003.EXTENDED.DIRECTORS.CUT.x265", ["version longue", "director's cut"]),
+            ("", "Film 2003 Version Intégrale VFF", ["version longue"]), ("", "Film.2003.Montage.du.Realisateur", ["director's cut"]),
+            ("", "Film.2003.The.Final.Cut.2160p", ["final cut"]), ("", "Film.2003.Ultimate.Edition", ["ultimate cut"]),
+            ("", "Film.2003.Theatrical.Cut", []), ("", "Film.2003.Version.Cinema.MULTi", []),
+            ("", "DC.League.of.Super.Pets.2022.MULTi", []), ("", "Uncut.Gems.2019.MULTi.2160p", []),
+            ("", "Film.2003.MULTi.x265-dc", []), ("", "Film.2003.MULTi.x265-DC", []), ("", "Film.2003.2160p.MULTi.HDR.DV", []), ("", "Film.2003.Extendedx", []),
+            ("", "Film Extended sans annee", []), ("", "2012.2009.Extended.MULTi", ["version longue"]),
             ("", "Version.Longue.2003.MULTi.1080p", []),       # le titre du film, pas sa version
             ("Theatrical Extended", "x", []), (None, None, [])):
         assert slim_long_kinds({"edition": edition, "title": title}) == want, (edition, title)
@@ -1521,6 +1531,11 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
     assert slim_long_rows([both], [dc], runtime=120) and slim_long_rows([rels[1]], [dict(ext, edition=both["edition"])]) == []
     fr = dict(film[0], sceneName="Film.2003.VERSION.LONGUE.MULTi.2160p", customFormats=se)
     assert slim_long_have([fr], 120) == {"version longue"}
+    # renommé par Radarr : le nom d'origine dit encore la version
+    renamed = dict(film[0], relativePath="Film (2003) [2160p].mkv", mediaInfo={"runTime": "2:41:00"},
+                   originalFilePath="Film.2003.DC.MULTi.2160p-GRP/film.mkv")
+    assert slim_long_have([renamed], 120) == {"director's cut"}
+    assert [r["title"] for r in slim_long_rows(rels, [renamed], runtime=120)] == ["longue", "faible", "enorme"]
     assert slim_long_rows([cut("u", 24, 4800, "Unrated", rej=[same])], [dict(ext, edition="Uncut")]) == []
     # plus longue sans dire laquelle, ou durée illisible : rien ; édition spéciale pas plus longue : comme la version cinéma
     assert slim_long_rows(rels, [dict(film[0], mediaInfo={"runTime": "2:20:00"})], runtime=120) == []

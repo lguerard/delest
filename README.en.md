@@ -164,7 +164,10 @@ those left aside are not offered again. Longer cuts are spotted during the
 usual checks, with no extra request, and by a separate search for the movies
 Délest does not check (already light): one movie every
 `DELEST_LONG_SCAN_MINUTES`, best known first, each looked at again after 60
-days; the pace is set in the tab, down to stopped. Movies only.
+days; the pace is set in the tab, down to stopped. Movies only. The cut is
+read from the release title, and from every name the file has had
+("Director.Cut", "DC", "Version intégrale"… included); Radarr does not pass on
+a torrent's description.
 
 **Unmanaged folders**: the "Non suivis" tab lists the folders in the
 Radarr/Sonarr root folders that neither of them tracks (dropped there by hand,
