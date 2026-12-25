@@ -28,6 +28,8 @@ par-dessus l'ancien fichier.
   défaut, réglable aussi dans la page et l'appli, de 1 à 10) ; plein, Délest
   attend qu'un remplacement soit importé avant de vérifier le titre suivant.
   Un remplacement jamais arrivé en 7 jours est abandonné.
+- **Versions longues signalées** : les films en version cinéma qui existent en
+  version longue sont listés dans la page, à prendre ou non (voir plus bas).
 
 ## Imports
 
@@ -145,6 +147,22 @@ condition qu'elle soit plus légère que l'actuelle ; elle arrive et remplace
 l'ancien fichier comme les autres, langues vérifiées à l'import. Une à la
 fois par titre.
 
+**Versions longues** : l'onglet du même nom liste les films dont le fichier
+est la version cinéma et dont une version plus longue (extended, director's
+cut, uncut, final cut… ou « version longue » dans le nom) existe chez les
+indexeurs, avec la même résolution ou mieux et le même contenu (VF, HDR…).
+Une notification par film. « Choisir… » relance la recherche du film et
+propose ces versions, même plus lourdes ; celle prise remplace l'ancien
+fichier après la vérification des langues, et Délest ne revient ensuite jamais
+à la version cinéma. Sans choix, il ne prend une version longue que si elle
+est nettement plus légère, comme n'importe quel allègement. « masquer » : ne
+plus signaler ce film. Les versions longues sont repérées pendant les
+vérifications habituelles, sans requête de plus, et par une recherche à part
+pour les films que Délest ne vérifie pas (déjà légers) : un film toutes les
+`DELEST_LONG_SCAN_MINUTES`, les plus connus d'abord, chacun revu après 60
+jours ; le rythme se règle dans l'onglet, jusqu'à l'arrêt. Séries non
+concernées.
+
 **Dossiers non suivis** : l'onglet « Non suivis » liste les dossiers des
 dossiers racines de Radarr/Sonarr qu'aucun des deux ne suit (déposés à la
 main, par exemple). Rien ne se passe sans un choix, dossier par dossier :
@@ -172,7 +190,7 @@ seuls les conteneurs du même réseau docker l'utilisent.
 Une application native (Kotlin, Jetpack Compose, Material You : les couleurs
 suivent le fond d'écran sur Android 12+), avec ce que montre la page :
 aperçu, vérifiés et leur détail release par release, file d'attente, exclus,
-journal, rythme et exclusions, dossiers non suivis (menu ⋮). Android 8 minimum.
+journal, rythme et exclusions, versions longues et dossiers non suivis (menu ⋮). Android 8 minimum.
 
 1. Télécharger `delest-x.y.z.apk` dans les
    [Releases](https://github.com/lguerard/delest/releases) (étiquettes
@@ -228,6 +246,7 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
 | `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus (réglable dans la page, 1 à 10) |
+| `DELEST_LONG_SCAN_MINUTES` | `120` | recherche à part des versions longues : un film par intervalle ; `0` = jamais (réglable dans la page, 30 à 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
 | `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
 | `DELEST_HOOK_PORT` | `8090` (image) | le hook ; `0` = pas de hook |
@@ -250,6 +269,7 @@ services:
 | `state` | réglages, état, exclus, historique |
 | `rules` | quels titres vérifier, quelle release garde le même contenu |
 | `engine` | vérification d'un titre : recherche, grab, alertes, rythme |
+| `longcuts` | versions longues à signaler, leur recherche à part |
 | `manual` | recherche lancée à la main, release choisie |
 | `importer` | imports (hook, file d'attente), reprise d'un ancien état |
 | `hooks` | serveur du hook, état de seedbox-guard reçu |

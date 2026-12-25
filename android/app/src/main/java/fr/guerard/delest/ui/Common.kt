@@ -171,7 +171,7 @@ fun resultColor(result: String?): Color {
     val s = LocalStatus.current
     return when (result) {
         "imported", "ok" -> s.ok
-        "grabbed", "candidate" -> MaterialTheme.colorScheme.primary
+        "grabbed", "candidate", "long" -> MaterialTheme.colorScheme.primary
         "failed", "lost", "rejected", "bad" -> s.bad
         "alert", "pending", "warn" -> s.warn
         "old", "settings", "adopted", "info" -> s.info
@@ -267,6 +267,18 @@ fun Empty(@DrawableRes icon: Int, text: String) {
         ) { Ico(icon, Modifier.size(28.dp), MaterialTheme.colorScheme.onSecondaryContainer) }
         Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** A longer cut picked by hand: no limit, only the difference matters. */
+@Composable
+fun LongSizes(before: Double?, after: Double?, label: String) {
+    if (before == null || after == null || before <= 0.0 || after <= 0.0) return
+    val diff = after - before
+    Text(
+        "$label ${bytes(after)} au lieu de ${bytes(before)} (" + (if (diff > 0) "+" else "−") +
+            bytes(kotlin.math.abs(diff)) + ") · version longue",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** The release against the current size, with the limit (ratio) as a marker. */

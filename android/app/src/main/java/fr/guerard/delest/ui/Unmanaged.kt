@@ -102,7 +102,7 @@ fun UnmanagedScreen(d: Overview, filter: Filter, vm: DelestViewModel) {
         }
         items(shown.take(300), key = { u -> "um:" + u.path }) { u -> UmCard(u, vm) }
         if (dups.isNotEmpty()) item(key = "dups") { DupGroup(dups, vm) }
-        if (hidden.isNotEmpty()) item(key = "hidden") { HiddenGroup(hidden, vm) }
+        if (hidden.isNotEmpty()) item(key = "hidden") { HiddenGroup(hidden.map { it.name }) { i -> vm.unmanagedHide(hidden[i], false) } }
     }
 }
 
@@ -325,7 +325,7 @@ private fun DupGroup(dups: List<UmItem>, vm: DelestViewModel) {
 }
 
 @Composable
-private fun HiddenGroup(hidden: List<UmItem>, vm: DelestViewModel) {
+fun HiddenGroup(names: List<String>, onShow: (Int) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Card(
         shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
@@ -338,7 +338,7 @@ private fun HiddenGroup(hidden: List<UmItem>, vm: DelestViewModel) {
             Text("Masqués", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text(
-                    hidden.size.toString(), style = MaterialTheme.typography.labelLarge,
+                    names.size.toString(), style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                 )
@@ -347,7 +347,7 @@ private fun HiddenGroup(hidden: List<UmItem>, vm: DelestViewModel) {
         }
         AnimatedVisibility(open) {
             Column(Modifier.padding(bottom = 8.dp)) {
-                hidden.forEachIndexed { i, h ->
+                names.forEachIndexed { i, name ->
                     if (i > 0) HorizontalDivider(
                         Modifier.padding(horizontal = 16.dp),
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -357,10 +357,10 @@ private fun HiddenGroup(hidden: List<UmItem>, vm: DelestViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            h.name, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                            name, style = MaterialTheme.typography.titleSmall, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 8.dp),
                         )
-                        TextButton(onClick = { vm.unmanagedHide(h, false) }) {
+                        TextButton(onClick = { onShow(i) }) {
                             Ico(R.drawable.ic_undo, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("afficher")

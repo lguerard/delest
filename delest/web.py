@@ -21,14 +21,16 @@ from .rules import (
     slim_queue_order, slim_season_status,
 )
 from . import manual, media
-from .engine import (_slim_check_max_pending, _slim_check_minutes, _slim_check_ratio,
-                     slim_set_interval, slim_set_max_pending, slim_set_ratio, slim_set_subtitles,
-                     _slim_settings_read, slim_sonarr_v5)
+from .engine import (_slim_check_long_scan, _slim_check_max_pending, _slim_check_minutes,
+                     _slim_check_ratio, slim_set_interval, slim_set_long_scan, slim_set_max_pending,
+                     slim_set_ratio, slim_set_subtitles, _slim_settings_read, slim_sonarr_v5)
+from .longcuts import long_hide, long_overview
 from .hooks import guard_feed_snapshot
 from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
 
 UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
-POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab", "/api/requeue") + UNMANAGED_ROUTES
+POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab", "/api/requeue",
+               "/api/long/hide") + UNMANAGED_ROUTES
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -46,14 +48,15 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         st = load_slim_state()
     with _SLIM_HIST_LOCK:
         hist = load_slim_history()
-    rows, errors = [], {}
+    rows, errors, movies = [], {}, []
     for kind, target in (("movie", common.RADARR), ("season", common.SONARR)):
         if not (target[1] and target[2]):
             continue
         try:
             floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
             if kind == "movie":
-                for m in common.arr_api(target, "get", "/api/v3/movie") or []:
+                movies = common.arr_api(target, "get", "/api/v3/movie") or []
+                for m in movies:
                     status, reason, weight = slim_movie_status(m, st, floors, now)
                     f = m.get("movieFile") or {}
                     rows.append({"key": f"movie:{m.get('id')}", "kind": kind,
@@ -120,6 +123,8 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "titles": hist["titles"],
         "events": hist["events"],
         "unmanaged": unmanaged_overview(),
+        "long": {**long_overview(movies, st, now),
+                 "scan_overridden": "long_scan_min" in _settings_saved()},
     }
     _slim_ui_cache.update(at=now, data=data)
     return data
@@ -231,6 +236,9 @@ def slim_ui_server(port: int):
                                                      body.get("retry_rejected", False)))
                 if route == "/api/grab":
                     return reply(200, manual.grab(body.get("key"), body.get("guid")))
+                if route == "/api/long/hide":
+                    return reply(200, {"changed": long_hide(body.get("key"), body.get("hidden"),
+                                                            body.get("label") or "")})
                 if route == "/api/exclude":
                     if not isinstance(body.get("excluded"), bool):
                         raise ValueError("excluded (true/false) attendu")
@@ -238,8 +246,10 @@ def slim_ui_server(port: int):
                                                 body.get("label") or "")
                     return reply(200, {"key": body["key"], "excluded": body["excluded"],
                                        "changed": changed})
-                if not {"interval_min", "subtitle_languages", "ratio_pct", "max_pending"} & set(body):
-                    raise ValueError("interval_min, subtitle_languages, ratio_pct ou max_pending attendu")
+                if not {"interval_min", "subtitle_languages", "ratio_pct", "max_pending",
+                        "long_scan_min"} & set(body):
+                    raise ValueError("interval_min, subtitle_languages, ratio_pct, max_pending "
+                                     "ou long_scan_min attendu")
                 # tout vérifié avant d'appliquer : un refus ne change rien
                 if body.get("interval_min") is not None:
                     _slim_check_minutes(body["interval_min"])
@@ -247,6 +257,8 @@ def slim_ui_server(port: int):
                     _slim_check_ratio(body["ratio_pct"])
                 if body.get("max_pending") is not None:
                     _slim_check_max_pending(body["max_pending"])
+                if body.get("long_scan_min") is not None:
+                    _slim_check_long_scan(body["long_scan_min"])
                 subs = body.get("subtitle_languages")
                 if subs is not None:
                     if not isinstance(subs, str) or len(subs) > 100:
@@ -260,6 +272,8 @@ def slim_ui_server(port: int):
                     slim_set_ratio(body["ratio_pct"])
                 if "max_pending" in body:
                     slim_set_max_pending(body["max_pending"])
+                if "long_scan_min" in body:
+                    slim_set_long_scan(body["long_scan_min"])
             except ValueError as exc:      # JSONDecodeError en hérite
                 return reply(400, {"error": str(exc)})
             except Exception as exc:
@@ -271,6 +285,8 @@ def slim_ui_server(port: int):
                 out["subtitle_languages"] = media.SLIM_SUBTITLES
             if "max_pending" in body:
                 out["max_pending"] = state.SLIM_MAX_PENDING
+            if "long_scan_min" in body:
+                out["long_scan_min"] = state.SLIM_LONG_SCAN / 60
             reply(200, out)
 
         def log_message(self, *args):     # pas de journal par requête

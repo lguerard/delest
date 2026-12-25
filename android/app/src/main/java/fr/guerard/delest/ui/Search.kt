@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 // La recherche tourne sur le serveur (jusqu'à 5 min) ; l'écran la suit.
 
 @Composable
-fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: () -> Unit) {
+fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, longOnly: Boolean = false, onClose: () -> Unit) {
     var st by remember(item.key) { mutableStateOf<SearchState?>(null) }
     var error by remember(item.key) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -103,7 +103,7 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                             item.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
-                        Meta("Choisir une release")
+                        Meta(if (longOnly) "Choisir une version longue" else "Choisir une release")
                     }
                     val s = st
                     if (error != null || (s != null && s.state != "running")) {
@@ -131,8 +131,8 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                     else -> {
                         // Celles qui gardent la résolution, le contenu et la version de l'actuel ;
                         // les autres, jamais proposables, repliées.
-                        val good = s.rows.filter { it.match }
-                        val other = s.rows.filterNot { it.match }
+                        // Depuis « Versions longues » : elles seules, le reste replié.
+                        val (good, other) = s.rows.partition { if (longOnly) it.long.isNotEmpty() else it.match }
                         LazyColumn(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -147,7 +147,8 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                             if (good.isEmpty()) item {
                                 Empty(
                                     R.drawable.ic_inbox,
-                                    if (s.rows.isEmpty()) "Aucune release trouvée." else "Aucune release au même contenu que l'actuel.",
+                                    if (longOnly) "Plus aucune version longue proposée par les indexeurs."
+                                    else if (s.rows.isEmpty()) "Aucune release trouvée." else "Aucune release au même contenu que l'actuel.",
                                 )
                             }
                             items(if (showAll) good + other else good) { r -> SearchRow(r, s, busy) { ask = r } }
@@ -155,11 +156,12 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                                 TextButton(onClick = { showAll = !showAll }) {
                                     Text(
                                         if (showAll) "Masquer les ${other.size} autres"
+                                        else if (longOnly) "Voir les ${other.size} autres releases"
                                         else "Voir les ${other.size} autres (résolution plus basse, contenu perdu ou autre version)",
                                     )
                                 }
                             }
-                            if (item.requeueable()) item {
+                            if (!longOnly && item.requeueable()) item {
                                 Column(Modifier.padding(top = 4.dp)) {
                                     Meta("Plutôt laisser Délest choisir ?")
                                     TextButton(onClick = { askRequeue = true }) { Text("Remettre en tête de file") }
@@ -179,7 +181,9 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, onClose: ()
                 text = {
                     Text(
                         "« ${r.title} » (${bytes(r.size)}" + (if (before > 0) ", ${pct(r.size / before)} de l'actuel" else "") +
-                            ") remplacera « ${item.label} ».\n\nSes langues seront vérifiées à son arrivée : " +
+                            ") remplacera « ${item.label} ».\n\n" +
+                            (if (r.long.isNotEmpty()) "Version : ${r.long.joinToString(", ")}. Ton fichier actuel " +
+                                "(version cinéma) sera remplacé.\n\n" else "") + "Ses langues seront vérifiées à son arrivée : " +
                             "s'il en manque, elle sera écartée et l'ancien fichier restera.",
                     )
                 },
@@ -222,7 +226,8 @@ private fun SearchRow(r: SearchRel, s: SearchState, busy: Boolean, onPick: () ->
             ).joinToString(" — ")
             if (meta.isNotEmpty()) Meta(meta)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Pill(r.step, if (r.stage == 9) status.ok else MaterialTheme.colorScheme.onSurfaceVariant)
+                Pill(r.step, if (r.stage == 9) status.ok else if (r.long.isNotEmpty()) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant)
                 if (r.auto) Pill("le choix de Délest", status.ok)
                 if (r.rejectedBefore) Pill("déjà écartée (langues)", status.warn)
                 if (s.grabbed == r.guid) Pill("prise", status.ok)

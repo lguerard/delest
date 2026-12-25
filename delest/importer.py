@@ -258,6 +258,7 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
     if not entry:
         return ""
     movie = entry.get("kind") == "movie"
+    what = "Version longue" if entry.get("long") else "Allègement"
     target = common.RADARR if movie else common.SONARR
     # L'un ou l'autre : avec un downloadId, l'*arr prend le dossier de son
     # client (la seedbox) ; avec le film ou la série SANS downloadId, il
@@ -306,7 +307,7 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
             f"(library or elsewhere), never imported: {', '.join(unsafe[:3])}")
         if time.time() - _slim_unsafe_told.get(entry.get("key"), 0) > 86400:
             _slim_unsafe_told[entry.get("key")] = time.time()
-            notify("slim", "Allègement : import refusé",
+            notify("slim", f"{what} : import refusé",
                    f"{entry.get('label')}\n{len(unsafe)} fichier(s) hors du téléchargement "
                    f"(bibliothèque ?) : jamais importés.\n{unsafe[0]}", ("warning",), 4)
         if not files:
@@ -333,7 +334,7 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
         slim_record(entry.get("key"), {"at": time.time(), "result": "rejected",
                                        "label": entry.get("label"), "reason": lost},
                     f"écarté après téléchargement, l'ancien fichier reste : {lost}")
-        notify("slim", "Allègement : release écartée",
+        notify("slim", f"{what} : release écartée",
                f"{entry.get('label')}\n{entry.get('title')}\n{lost}.\nL'ancien fichier reste ; "
                f"cette release ne sera plus reprise.", ("feather",))
         return "rejected"

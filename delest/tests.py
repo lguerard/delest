@@ -1444,4 +1444,176 @@ def selftest() -> None:
             state.SLIM_MAX_PENDING = state.SLIM_MAX_PENDING_ENV
             state._slim_ui_cache.clear()
 
+    _test_long_cuts(rel, film, full, same, G)
     print("selftest OK")
+
+
+def _test_long_cuts(rel, film, full, same, G) -> None:
+    """Versions longues : repérées, signalées une fois, prises sur un choix seulement."""
+    import tempfile
+    from . import longcuts, manual
+    from .engine import slim_set_long_scan
+    from .rules import _slim_cut, slim_long_kinds, slim_long_rows, slim_search_rows
+    from .web import slim_overview
+
+    def cut(title, size, score=4300, edition="Extended Cut", cfs=None, **kw):
+        cfs = full + ["Special Edition"] if cfs is None else cfs
+        return dict(rel(title, size, score, cfs, **kw), edition=edition, infoHash="h" + title.replace(" ", ""))
+
+    # ce que nomme une release
+    for edition, title, want in (
+            ("Extended Edition", "Film 2003 Extended Edition", ["version longue"]),
+            ("Director's Cut", "x", ["director's cut"]), ("Final Cut", "x", ["final cut"]),
+            ("Unrated", "x", ["unrated"]), ("Theatrical", "x", []), ("IMAX", "x", []),
+            ("Special Edition", "x", []), ("Remastered", "x", []), ("Despecialized", "x", []),
+            ("", "Film.2003.VERSION.LONGUE.MULTi.2160p", ["version longue"]),
+            ("", "Film.2003.Version.non.censuree.MULTi", ["non censurée"]),
+            ("", "Version.Longue.2003.MULTi.1080p", []),       # le titre du film, pas sa version
+            ("Theatrical Extended", "x", []), (None, None, [])):
+        assert slim_long_kinds({"edition": edition, "title": title}) == want, (edition, title)
+
+    big = ["32.0 GB is larger than maximum allowed 24.0 GB (for 2h 0m)"]
+    rels = [cut("longue", 26, 4800, rej=[same]), cut("director", 24, 4700, "Director's Cut", approved=True),
+            cut("enorme", 32, 4800, rej=big + [same]), cut("VO", 20, 2300, cfs=["HDR", "2160p", "Special Edition"], rej=[same]),
+            cut("sans HDR", 20, 4300, cfs=[full[0], "2160p", "Special Edition"], rej=[same]),
+            cut("1080p", 9, 3300, cfs=[full[0]], res=1080, rej=[same]),
+            cut("bloquee", 26, 4800, rej=["Release in blocklist"]), cut("sans raison", 26, 4800),
+            cut("faible", 25, 3000, rej=[same]), rel("cinema", 26, 4800, full, rej=[same])]
+    rows = slim_long_rows(rels, film, runtime=120)
+    assert [r["title"] for r in rows] == ["longue", "enorme", "director", "faible"], rows
+    why = {r["title"]: r["why"] for r in rows}
+    assert why["longue"] == "" and "taille maximale" in why["enorme"] and "remplacer ensuite" in why["faible"]
+    assert [r["title"] for r in slim_long_rows(rels, film, rejected=["longue"])][0] == "enorme"
+    assert slim_long_rows(rels, []) == [] and slim_long_rows([], film) == []
+    # actuel déjà en version longue : par son nom, son format ou sa durée
+    for f in (dict(film[0], edition="Extended"), dict(film[0], mediaInfo={"runTime": "2:20:00"}),
+              dict(film[0], customFormats=[{"name": n} for n in full + ["Special Edition"]])):
+        assert slim_long_rows(rels, [f], runtime=120) == []
+    # recherche à la main : proposée même plus lourde ; Délest seul, jamais
+    by = {r["title"]: r for r in slim_search_rows(rels, film, runtime=120)}
+    assert by["longue"]["pickable"] and by["longue"]["match"] and by["longue"]["long"] == ["version longue"]
+    assert by["longue"]["step"] == "version longue" and "plus lourde" in by["longue"]["why"]
+    assert not by["cinema"]["pickable"] and by["cinema"]["long"] == []
+    assert not by["VO"]["pickable"] and not by["bloquee"]["pickable"] and not by["1080p"]["pickable"]
+    # une plus légère reste un allègement (jamais plus courte) : Délest la prend seul, comme avant
+    assert slim_pick([cut("longue legere", 8, 4300, rej=[same])], film)["title"] == "longue legere"
+    assert slim_pick(rels, film, runtime=120) is None
+    eps = [dict(film[0], seasonNumber=1)]
+    assert not any(r["long"] for r in slim_search_rows([dict(r, fullSeason=True, seasonNumber=1) for r in rels], eps, season=1))
+
+    now = time.time()
+    f1 = dict(film[0], id=11)
+
+    def movie(id_, title, votes=0, **kw):
+        return {"id": id_, "title": title, "year": 2003, "titleSlug": title.lower(), "monitored": True,
+                "hasFile": True, "runtime": 120, "ratings": {"imdb": {"votes": votes}},
+                "movieFile": dict(f1, id=id_ * 11), **kw}
+    movies = [movie(1, "Lourd", 5), movie(2, "Leger", 10, movieFile=dict(f1, id=22, size=2 * G)),
+              movie(3, "Connu", 900, movieFile=dict(f1, id=33, size=2 * G)),
+              movie(4, "DejaLong", 999, movieFile=dict(f1, id=44, edition="Extended")),
+              movie(5, "NonSuivi", 999, monitored=False), movie(6, "SansFichier", 999, hasFile=False)]
+    saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api,
+             longcuts.notify, state.SLIM_LONG_SCAN)
+    calls, told, health, slow = [], [], [], []
+
+    def arr(target, method, path, **kw):
+        calls.append((method, path, kw.get("params"), kw.get("json")))
+        if path == "/api/v3/health":
+            return health
+        if path == "/api/v3/movie":
+            return movies
+        if path.startswith("/api/v3/movie/"):
+            return next(m for m in movies if m["id"] == int(path[14:]))
+        if path == "/api/v3/qualitydefinition":
+            return [{"quality": {"resolution": 2160}, "minSize": 15}]
+        if path == "/api/v3/moviefile":
+            return [m["movieFile"] for m in movies if m["id"] == kw["params"]["movieId"]]
+        if path == "/api/v3/release" and method == "get":
+            if slow:
+                raise OSError("trop lent")
+            return rels if kw["params"]["movieId"] in (1, 3) else []
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim.json"
+            common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "", ""), arr
+            longcuts.notify = lambda *a, **k: told.append(a)
+            st = load_slim_state()
+            floors = {2160: 15.0}
+            # d'abord ceux que le tour ne visite pas, les plus connus en tête
+            order = [k for k, _ in longcuts.long_candidates(movies, st, longcuts.long_load(), slim_floors(
+                arr(None, "get", "/api/v3/qualitydefinition")), now)]
+            assert order == ["movie:3", "movie:2", "movie:1"], (order, floors)
+            assert longcuts.long_due(now)
+            health.append({"source": "IndexerStatusCheck", "message": "en panne"})
+            assert longcuts.long_tick(now) is None and not longcuts.long_due(now + 60)
+            assert not any(c[1] == "/api/v3/release" for c in calls)    # indexeur en panne : rien
+            health.clear()
+            slow.append(1)
+            assert longcuts.long_tick(now) == "movie:3"                 # échec : au suivant, revu demain
+            slow.clear()
+            assert longcuts.long_tick(now) == "movie:2" and not told
+            assert longcuts.long_tick(now) == "movie:1" and len(told) == 1
+            assert longcuts.long_tick(now) is None
+            assert longcuts.long_tick(now + 25 * 3600) == "movie:3" and len(told) == 2
+            assert "Connu (2003)" in told[1][2] and told[1][1] == "Version longue disponible"
+            assert not any(c[0] == "post" for c in calls)               # jamais rien de pris seul
+            o = slim_overview(refresh=True)
+            assert [e["key"] for e in o["long"]["items"]] == ["movie:3", "movie:1"]
+            assert o["long"]["total"] == 3 and o["long"]["seen"] == 3 and o["long"]["items"][0]["count"] == 4
+            assert o["events"][0]["result"] == "long" and "movie:3" not in o["titles"]
+            # revu : signalé une seule fois ; masqué : plus dans la liste ni notifié
+            longcuts.long_note("movie:1", movies[0], [movies[0]["movieFile"]], rels, None, 120, now=now + 9)
+            assert len(told) == 2
+            assert longcuts.long_hide("movie:3", True) and not longcuts.long_hide("movie:3", True)
+            o = slim_overview(refresh=True)["long"]
+            assert [e["key"] for e in o["items"]] == ["movie:1"] and o["hidden"][0]["label"] == "Connu (2003)"
+            assert longcuts.long_hide("movie:3", False)
+            for bad in (("series:1", True), ("movie:x", True), (None, True), ("movie:1", "oui")):
+                try:
+                    longcuts.long_hide(*bad)
+                    raise AssertionError(bad)
+                except ValueError:
+                    pass
+            # la vérification habituelle d'un film note aussi ses versions longues, sans requête de plus
+            longcuts._long_save({})
+            before = len([c for c in calls if c[1] == "/api/v3/release"])
+            slim_tick()
+            assert len([c for c in calls if c[1] == "/api/v3/release"]) == before + 1
+            assert list(longcuts.long_load()["found"]) == ["movie:1"]
+            # choisie : prise même plus lourde, attendue comme les autres, hors de la liste
+            manual._searches.clear()
+            manual.search_start("movie:1")
+            for _ in range(200):
+                if manual._searches["movie:1"]["state"] != "running":
+                    break
+                time.sleep(0.02)
+            assert manual.grab("movie:1", "longue")["tracked"]
+            p = list(load_slim_state()["pending"].values())[0]
+            assert p["long"] == ["version longue"] and p["keep_vf"] and p["after"] > p["before"]
+            o = slim_overview(refresh=True)
+            assert o["long"]["items"] == [] and o["titles"]["movie:1"]["long"] == ["version longue"]
+            # fichier remplacé : oublié au tour suivant
+            movies[0]["movieFile"] = dict(f1, id=99, edition="Extended")
+            longcuts.long_tick(now + 26 * 3600)
+            assert "movie:1" not in longcuts.long_load()["found"]
+            assert _slim_cut([movies[0]["movieFile"]], 120)[0]           # plus jamais la version cinéma
+            # réglage : 0 = arrêtée, bornes, gardé au redémarrage, .env
+            for bad in (5, 9999, "60", True):
+                try:
+                    slim_set_long_scan(bad)
+                    raise AssertionError(bad)
+                except ValueError:
+                    pass
+            slim_set_long_scan(0)
+            assert not longcuts.long_due(now + 9e6)
+            state.SLIM_LONG_SCAN = 60
+            slim_settings_load()
+            assert state.SLIM_LONG_SCAN == 0
+            slim_set_long_scan(None)
+            assert state.SLIM_LONG_SCAN == state.SLIM_LONG_SCAN_ENV
+        finally:
+            (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api,
+             longcuts.notify, state.SLIM_LONG_SCAN) = saved
+            manual._searches.clear()
+            state._slim_ui_cache.clear()

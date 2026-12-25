@@ -227,7 +227,7 @@ fun StatCard(
 /** Space saved, replacement after replacement, with its curve. */
 @Composable
 private fun SavedCard(d: Overview, now: Double) {
-    val imp = d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null }
+    val imp = d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null && it.long.isEmpty() }
         .sortedBy { it.at ?: 0.0 }
     val saved = imp.sumOf { it.before!! - it.after!! }
     val avg = if (imp.isEmpty()) 0.0 else 1 - imp.sumOf { it.after!! } / imp.sumOf { it.before!! }

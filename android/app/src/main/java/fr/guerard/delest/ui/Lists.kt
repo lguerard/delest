@@ -76,7 +76,9 @@ fun CheckedCard(t: Item, d: Overview, now: Double, onExclude: (Item, Boolean) ->
     val ratio = d.settings.ratio
     if (t.result == "grabbed" || t.result == "imported") {
         val label = if (t.result == "imported") "Remplacé par" else "Arrive :"
-        if (t.before != null && t.after != null) gauge = { Gauge(t.before, t.after, label, ratio) }
+        if (t.before != null && t.after != null) gauge = {
+            if (t.long.isEmpty()) Gauge(t.before, t.after, label, ratio) else LongSizes(t.before, t.after, label)
+        }
         why = ""
         release = t.release
     } else if (t.result == "nothing" && t.explain != null) {
@@ -142,7 +144,8 @@ fun PendingCard(p: Item, d: Overview, now: Double) {
                     Pill("En cours", LocalStatus.current.warn)
                     Meta("lancé " + ago(p.since, now) + " · " + whenText(p.since), maxLines = 1)
                 }
-                Gauge(p.before, p.after, "Arrive :", d.settings.ratio)
+                if (p.long.isEmpty()) Gauge(p.before, p.after, "Arrive :", d.settings.ratio)
+                else LongSizes(p.before, p.after, "Arrive :")
                 p.title?.let { ReleaseText(it) }
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().clip(CircleShape),
