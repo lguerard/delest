@@ -7,6 +7,7 @@ from typing import Dict, Optional, Set
 
 from . import bazarr, common, media, state
 from .common import env, fmt_size, log, notify
+from .rules import _runtime_minutes, hours_text
 from .state import load_slim_state, save_slim_state, _SLIM_LOCK, slim_record
 
 
@@ -165,6 +166,25 @@ def slim_check_languages(target, entry: Dict, files: list) -> str:
     return slim_problems_text(slim_language_problems(target, entry, files))
 
 
+SLIM_SHORTER_MINUTES = 1             # générique coupé autrement : pas « plus courte »
+
+
+def slim_shorter(target, entry: Dict, files: list) -> str:
+    """Une version longue choisie est-elle en fait plus courte que l'actuelle ?
+
+    Aucun indexeur ne donne la durée d'une release : elle est lue ici, dans
+    le fichier arrivé. Vide : non, ou l'une des deux durées est inconnue.
+    """
+    if not entry.get("long") or entry.get("kind") != "movie":
+        return ""
+    current = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": entry["id"]}) or []
+    now = max((_runtime_minutes((f.get("mediaInfo") or {}).get("runTime")) for f in current), default=0)
+    new = max((media.media_minutes(f["path"]) for f in files), default=0)
+    if not (now and new) or new >= now - SLIM_SHORTER_MINUTES:
+        return ""
+    return f"plus courte que l'actuelle ({hours_text(new)} au lieu de {hours_text(now)})"
+
+
 _slim_bazarr_told: Set[str] = set()      # « Bazarr cherche » : une fois par téléchargement
 
 
@@ -313,7 +333,7 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
         if not files:
             return ""
     problems = slim_language_problems(target, entry, files)
-    lost = slim_bazarr_subtitles(h, entry, problems)
+    lost = slim_shorter(target, entry, files) or slim_bazarr_subtitles(h, entry, problems)
     # sous-titres manquants que Bazarr a : importé, il les ajoutera
     by_bazarr = sorted({x for p in problems for x in p["subs"]}) if problems and not lost else []
     with _SLIM_LOCK:          # réservé avant l'envoi : hook et file d'attente n'importent qu'une fois

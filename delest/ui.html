@@ -451,7 +451,7 @@ function titleEl(r) {
 const RESULT = {
   grabbed: "Remplacement lancé", imported: "Remplacé", nothing: "Rien de plus léger",
   failed: "Échec", lost: "Abandonné", alert: "Alerte", old: "Vérifié", settings: "Réglage",
-  rejected: "Écarté (langues)", adopted: "Rattaché", long: "Version longue",
+  rejected: "Écarté à l'arrivée", adopted: "Rattaché", long: "Version longue",
 };
 const GROUPS = {
   checked: "Vérifiés récemment (revus après le délai)", failed: "Mis de côté 24 h (échec ou release écartée)",
@@ -780,7 +780,7 @@ function viewUnmanaged() {
   return h("div", {}, parts);
 }
 
-// Versions longues : films en version cinéma dont une version longue existe,
+// Versions longues : films dont une version longue (ou un autre montage) existe,
 // vue pendant les vérifications ou par la recherche à part. Rien n'est pris
 // sans un choix : « Choisir… » relance la recherche du film, puis « Prendre ».
 async function longHide(it, hidden) {
@@ -817,8 +817,9 @@ function longCard(it) {
         onclick: () => longHide(it, true) }, icon("ban"), h("span", { class: "lbl", text: "masquer" })))),
     h("div", { class: "line" }, kinds.map((k) => pill("long", k)),
       h("span", { class: "meta", text: it.count + " release(s) · vue(s) " + ago(it.seen) })),
-    h("div", { class: "why", style: { marginTop: "6px" } }, "La mieux notée : ", h("b", { text: size(best.size) }),
+    h("div", { class: "why", style: { marginTop: "6px" } }, "Proposée : ", h("b", { text: size(best.size) }),
       " (l'actuel : " + size(it.before) + ", " + (diff >= 0 ? "+" : "−") + size(Math.abs(diff)) + ")"),
+    it.current ? h("div", { class: "meta", text: "Tu as : " + it.current }) : null,
     h("div", { class: "release", text: best.title }),
     h("div", { class: "meta", style: { marginTop: "4px" }, text: [best.indexer, best.resolution ? best.resolution + "p" : "",
       formats(best).filter((f) => f !== "version longue").join(" · "), (best.languages || []).join(", "),
@@ -832,8 +833,9 @@ function longCard(it) {
 function viewLong() {
   const L = data.long || { items: [], hidden: [] };
   const items = L.items.filter(matches), hidden = L.hidden.filter(matches);
-  const parts = [longScan(L), h("div", { class: "meta", style: { margin: "0 2px 12px" }, text: "Films que tu as en version cinéma " +
-    "et qui existent en version plus longue, avec la même résolution (ou mieux), la même VF et le même HDR que ton fichier. " +
+  const parts = [longScan(L), h("div", { class: "meta", style: { margin: "0 2px 12px" }, text: "Films qui existent en version longue, " +
+    "ou dans un autre montage que la version longue que tu as déjà, avec la même résolution (ou mieux), la même VF et le même HDR que ton fichier. " +
+    "Les indexeurs ne donnent pas la durée : Délest la vérifie à l'arrivée et écarte une version plus courte que ton fichier. " +
     "Délest ne prend jamais seul une version plus lourde : c'est toi qui choisis." })];
   parts.push(items.length ? h("div", { class: "list" }, items.slice(0, 300).map(longCard))
     : empty("film", L.items.length ? "Aucun film ne correspond." : "Aucune version longue trouvée pour l'instant."));
@@ -1114,7 +1116,7 @@ async function pickRelease(row) {
   if (!sheet || sheet.busy) return;
   const before = sheet.st.before;
   if (!confirm("Télécharger « " + row.title + " » (" + size(row.size) + (before ? ", " + pct(row.size / before) + " de l'actuel" : "") +
-    ") pour remplacer « " + sheet.label + " » ?\n\n" + (isLong(row) ? "Version : " + row.long.join(", ") + ". Ton fichier actuel (version cinéma) sera remplacé.\n\n" : "") + "Les langues seront vérifiées à son arrivée : s'il en manque, il sera écarté et l'ancien fichier restera.")) return;
+    ") pour remplacer « " + sheet.label + " » ?\n\n" + (isLong(row) ? "Version : " + row.long.join(", ") + ". Ton fichier actuel sera remplacé, sauf si elle s'avère plus courte que lui.\n\n" : "") + "Les langues seront vérifiées à son arrivée : s'il en manque, il sera écarté et l'ancien fichier restera.")) return;
   sheet.busy = true; renderSheet();
   try {
     const r = await api("api/grab", { key: sheet.key, guid: row.guid });
@@ -1162,7 +1164,7 @@ function renderSheet() {
         r.why ? h("span", { class: "meta", text: r.why }) : null,
         isLong(r) && r.stage === 9 ? h("span", { class: "flag", text: r.long.join(", ") }) : null,
         r.auto ? h("span", { class: "flag", text: "le choix de Délest" }) : null,
-        r.rejected_before ? h("span", { class: "flag warn", text: "déjà écartée (langues)" }) : null,
+        r.rejected_before ? h("span", { class: "flag warn", text: "déjà écartée" }) : null,
         st.grabbed === r.guid ? h("span", { class: "flag", text: "prise" })
           : r.pickable && !st.grabbed ? h("button", { class: "btn", type: "button", disabled: sheet.busy ? "disabled" : null,
             onclick: () => pickRelease(r) }, "Prendre") : null)))));

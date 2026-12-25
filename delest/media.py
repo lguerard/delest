@@ -399,3 +399,59 @@ def media_tracks(path: str) -> Dict[str, Set[str]]:
         except struct.error:
             raise UnreadableMedia("fichier tronqué") from None
     raise UnreadableMedia("format non lu (seuls .mkv et .mp4 le sont)")
+
+
+_INFO, _TIMESTAMP_SCALE, _DURATION = 0x1549A966, 0x2AD7B1, 0x4489
+
+
+def _mkv_minutes(f: BinaryIO) -> float:
+    _vint(f, True)
+    size, _ = _vint(f, False)
+    f.seek(size, 1)
+    if _vint(f, True)[0] != _SEGMENT:
+        return 0.0
+    _vint(f, False)
+    while True:                          # Info est écrit en tête, avant les données
+        eid, _ = _vint(f, True)
+        size, unknown = _vint(f, False)
+        if eid == _INFO and size <= _MAX_ELEMENT:
+            info = dict(_ebml_children(f.read(size)))
+            raw = info.get(_DURATION, b"")
+            if len(raw) not in (4, 8):
+                return 0.0
+            ticks = struct.unpack(">f" if len(raw) == 4 else ">d", raw)[0]
+            return ticks * (_uint(info.get(_TIMESTAMP_SCALE, b"")) or 1_000_000) / 6e10
+        if eid == _CLUSTER or unknown:
+            return 0.0
+        f.seek(size, 1)
+
+
+def _mp4_minutes(f: BinaryIO) -> float:
+    for kind, start, size in _mp4_boxes(f, None):
+        if kind != b"moov":
+            continue
+        f.seek(start)
+        for k, at, _ in _mp4_boxes(f, start + size):
+            if k == b"mvhd":
+                f.seek(at)
+                if f.read(4)[0] == 1:
+                    f.seek(16, 1)
+                    scale, length = struct.unpack(">IQ", f.read(12))
+                else:
+                    f.seek(8, 1)
+                    scale, length = struct.unpack(">II", f.read(8))
+                return length / scale / 60 if scale else 0.0
+        return 0.0
+    return 0.0
+
+
+def media_minutes(path: str) -> float:
+    """Durée d'un fichier .mkv ou .mp4, en minutes ; 0 si elle est inconnue."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+            f.seek(0)
+            minutes = _mkv_minutes(f) if head == b"\x1a\x45\xdf\xa3" else _mp4_minutes(f)
+    except (OSError, EOFError, struct.error, UnreadableMedia, IndexError):
+        return 0.0
+    return minutes if 0 < minutes < 6000 else 0.0

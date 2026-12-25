@@ -56,7 +56,7 @@ fun every(m: Double): String {
 val RESULT = mapOf(
     "grabbed" to "Remplacement lancé", "imported" to "Remplacé", "nothing" to "Rien de plus léger",
     "failed" to "Échec", "lost" to "Abandonné", "alert" to "Alerte", "old" to "Vérifié",
-    "settings" to "Réglage", "pending" to "En cours", "rejected" to "Écarté (langues)",
+    "settings" to "Réglage", "pending" to "En cours", "rejected" to "Écarté à l'arrivée",
     "adopted" to "Rattaché", "long" to "Version longue",
 )
 

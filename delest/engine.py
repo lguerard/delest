@@ -16,8 +16,8 @@ from .state import (
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
 from .rules import (
-    slim_content, slim_explain, slim_floors, slim_long_kinds, slim_mark_rejected,
-    slim_movie_candidates, slim_pick, _slim_poster, slim_season_candidates, slim_why_not,
+    slim_content, slim_explain, slim_floors, slim_long_have, slim_long_kinds,
+    slim_mark_rejected, slim_movie_candidates, slim_new_kinds, slim_pick, _slim_poster, slim_season_candidates, slim_why_not,
 )
 
 
@@ -81,8 +81,8 @@ def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float
                by_hand: bool = False, long: Optional[list] = None) -> Optional[Tuple[str, Dict]]:
     """Grabber ``pick`` pour le titre ``key`` : journal, historique, notification.
 
-    ``long`` : les versions longues qu'elle nomme, choisie pour remplacer une
-    version cinéma (elle peut être plus lourde).
+    ``long`` : les versions longues qu'elle nomme, choisie pour remplacer
+    un autre montage (elle peut être plus lourde).
 
     Returns
     -------
@@ -215,7 +215,8 @@ def slim_tick(now: Optional[float] = None) -> None:
         _slim_alert_clear("slim")
         found["checked"] = key
         # Les releases sont là : ses versions longues aussi, sauf s'il en prend une plus légère.
-        if kind == "movie" and not slim_long_kinds(pick or {}):
+        if kind == "movie" and not slim_new_kinds(slim_long_kinds(pick or {}),
+                                                  slim_long_have(files, runtime) or ()):
             from .longcuts import long_note
             long_note(key, item, files, releases, content, runtime,
                       st.get("rejected", {}).get(key), now)

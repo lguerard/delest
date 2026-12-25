@@ -9,13 +9,15 @@ from typing import Dict, Optional, Tuple
 from . import common, state
 from .common import fmt_size, log, notify
 from .engine import _slim_title_releases, slim_indexer_trouble
-from .rules import (_slim_cut, _slim_poster, slim_floors, slim_long_rows, slim_movie_status)
+from .rules import (slim_current_cut, slim_floors, slim_long_have, slim_long_rows,
+                    slim_movie_status, slim_new_kinds, _slim_poster)
 from .state import (_SLIM_LOCK, load_slim_state, slim_record, _slim_paused_since, _slim_ui_cache,
                     SLIM_MAX_PAUSE_HOURS)
 
 # ---------------------------------------------------------------------------
-# Versions longues : signaler les films en version cinéma qui existent en
-# version longue (extended, director's cut...). Radarr en prendrait une qui
+# Versions longues : signaler les films qui existent en version longue
+# (extended, director's cut...), ou dans un autre montage que la version longue
+# déjà là. Radarr en prendrait une qui
 # sort, mais ne cherche jamais celles qui existent déjà ; Délest ne prend
 # seul que les plus légères. Ici, rien n'est remplacé sans un choix.
 #
@@ -35,13 +37,14 @@ def _long_file() -> Path:
 
 def long_load() -> Dict:
     """``seen`` (clé -> heure), ``found`` (clé -> releases), ``hidden``,
-    ``told`` (clé -> versions déjà notifiées), ``last``."""
+    ``told`` (clé -> versions déjà notifiées), ``chosen``
+    (clé -> choix fait à la main), ``last``."""
     try:
         d = json.loads(_long_file().read_text())
         d = d if isinstance(d, dict) else {}
     except Exception:
         d = {}
-    for k in ("seen", "found", "hidden", "told"):
+    for k in ("seen", "found", "hidden", "told", "chosen"):
         if not isinstance(d.get(k), dict):
             d[k] = {}
     d.setdefault("last", 0)
@@ -72,21 +75,27 @@ def long_note(key: str, item: Dict, files: list, releases: list, content, runtim
     try:
         now = time.time() if now is None else now
         rows = slim_long_rows(releases, files, content, runtime, rejected)
+        have = sorted(slim_long_have(files, runtime) or ())
+        current, before = slim_current_cut(files, runtime), sum(f.get("size") or 0 for f in files)
         label = f"{item.get('title')} ({item.get('year')})"
         with _LONG_LOCK:
             d = long_load()
             d["seen"][key] = now
+            # choix fait, et arrivé : les montages écartés ce jour-là ne reviennent pas
+            chosen = d["chosen"].get(key) or {}
+            if chosen and chosen.get("file") != files[0].get("id"):
+                rows = [r for r in rows if slim_new_kinds(r["long"], chosen.get("kinds") or ())]
+            kinds = list(dict.fromkeys(k for r in rows for k in r["long"]))
             prev = d["found"].pop(key, None)
             if rows:
                 d["found"][key] = {
                     "key": key, "label": label, "slug": item.get("titleSlug"),
                     "poster": _slim_poster(item), "at": (prev or {}).get("at") or now,
                     "seen": now, "file": files[0].get("id"),
-                    "before": sum(f.get("size") or 0 for f in files),
+                    "before": before, "current": current, "have": have, "kinds": kinds,
                     "count": len(rows), "rows": rows[:LONG_KEPT]}
             told = d["told"].get(key) or [k for r in (prev or {}).get("rows") or [] for k in r.get("long") or []]
-            kinds = list(dict.fromkeys(k for r in rows for k in r["long"]))
-            new = [] if key in d["hidden"] else [k for k in kinds if k not in told]
+            new = [] if key in d["hidden"] else slim_new_kinds(kinds, [*told, *have])
             if new or told:
                 d["told"][key] = list(dict.fromkeys([*told, *new]))
             _long_save(d)
@@ -95,17 +104,30 @@ def long_note(key: str, item: Dict, files: list, releases: list, content, runtim
             best = next(r for r in rows if set(r["long"]) & set(new))
             kinds = ", ".join(new)
             text = (f"existe en {kinds} : {best['title']} ({fmt_size(best['size'])}, "
-                    f"l'actuel fait {fmt_size(sum(f.get('size') or 0 for f in files))})")
+                    f"l'actuel : {fmt_size(before)}, {current})")
             log(f"slim: {label}: {len(rows)} longer cut(s) available, e.g. '{best['title']}'")
             slim_record(None, {"at": now, "result": "long", "label": label}, text)
-            notify("slim", "Version longue disponible",
+            notify("slim", "Autre version longue disponible" if have else "Version longue disponible",
                    f"{label}\n{kinds} : {fmt_size(best['size'])} (l'actuel : "
-                   f"{fmt_size(sum(f.get('size') or 0 for f in files))})\n{best['title']}\n"
+                   f"{fmt_size(before)}, {current})\n{best['title']}\n"
+                   + ("Durée vérifiée à l'arrivée : plus courte, elle est écartée.\n" if have else "") +
                    "À choisir dans Délest, rien n'est remplacé sans toi.", ("clapper",))
         return len(rows)
     except Exception as exc:
         log(f"slim: longer cuts of {key} not noted ({exc})")
         return 0
+
+
+def long_chosen(key: str) -> None:
+    """Une version longue de ``key`` vient d'être choisie : une fois arrivée,
+    ni celle quittée ni celles laissées de côté ne sont reproposées. Tant que
+    le fichier ne change pas (release écartée à l'import), rien ne change."""
+    with _LONG_LOCK:
+        d = long_load()
+        e = d["found"].get(key)
+        if e:
+            d["chosen"][key] = {"file": e.get("file"), "kinds": [*(e.get("kinds") or ()), *(e.get("have") or ())]}
+            _long_save(d)
 
 
 def _long_votes(m: Dict) -> int:
@@ -119,17 +141,17 @@ def _long_votes(m: Dict) -> int:
 
 def long_wanted(m: Dict, st: Dict, hidden) -> bool:
     """Pure : film dont une version longue serait à signaler -- surveillé, avec
-    son fichier, en version cinéma, ni exclu ni masqué à la main."""
+    son fichier, dont la version est connue, ni exclu ni masqué à la main."""
     key, f = f"movie:{m.get('id')}", m.get("movieFile") or {}
     return bool(m.get("monitored") and m.get("hasFile") and f.get("size")
                 and key not in st.get("excluded", {}) and key not in hidden
-                and not _slim_cut([f], m.get("runtime") or None)[0])
+                and slim_long_have([f], m.get("runtime") or None) is not None)
 
 
 def long_candidates(movies: list, st: Dict, d: Dict, floors: Dict, now: float) -> list:
     """Pure : films à chercher à part, (clé, film) : d'abord ceux que le tour
-    ne visite pas (déjà légers), et parmi eux les plus connus -- ce sont eux
-    qui ont des versions longues."""
+    ne visite pas (déjà légers), la version cinéma avant ceux déjà en version
+    longue, et les plus connus -- ce sont eux qui ont d'autres montages."""
     out = []
     for m in movies:
         key = f"movie:{m.get('id')}"
@@ -139,8 +161,9 @@ def long_candidates(movies: list, st: Dict, d: Dict, floors: Dict, now: float) -
         status = slim_movie_status(m, st, floors, now)[0]
         if status == "pending":
             continue
-        out.append((status in ("candidate", "checked", "failed"), -_long_votes(m), key, m))
-    return [(key, m) for _, _, key, m in sorted(out, key=lambda x: x[:3])]
+        have = slim_long_have([m["movieFile"]], m.get("runtime") or None)
+        out.append((status in ("candidate", "checked", "failed"), bool(have), -_long_votes(m), key, m))
+    return [x[3:] for x in sorted(out, key=lambda x: x[:4])]
 
 
 def long_due(now: Optional[float] = None) -> bool:
@@ -175,7 +198,7 @@ def long_tick(now: Optional[float] = None) -> Optional[str]:
             for key in [k for k, e in d["found"].items() if now_files.get(k) != e.get("file")]:
                 del d["found"][key]
                 d["seen"].pop(key, None)
-            for part in ("seen", "hidden", "told"):
+            for part in ("seen", "hidden", "told", "chosen"):
                 for key in [k for k in d[part] if k not in known]:
                     del d[part][key]
             _long_save(d)

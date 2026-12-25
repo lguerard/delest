@@ -764,6 +764,28 @@ def selftest() -> None:
         moov = box(b"moov", mtrak("und", b"vide") + mtrak("fre", b"soun") + mtrak("eng", b"sbtl"))
         (t / "c.mp4").write_bytes(box(b"ftyp", b"isom" + b"\0" * 4) + box(b"mdat", b"\0" * 99) + moov)
         assert media_tracks(str(t / "c.mp4")) == {"audio": {"fr"}, "subs": {"en"}}
+        # durée, dans l'en-tête ; inconnue : 0
+        from .media import media_minutes
+        import struct
+        info = ebml(0x1549A966, ebml(0x2AD7B1, (1_000_000).to_bytes(3, "big")) + ebml(0x4489, struct.pack(">d", 164.5 * 60e3)))
+        (t / "f.mkv").write_bytes(head + ebml(0x18538067, info + tracks + cluster, unknown=True))
+        mvhd = box(b"mvhd", b"\0" * 12 + struct.pack(">II", 1000, 90 * 60_000) + b"\0" * 80)
+        (t / "g.mp4").write_bytes(box(b"ftyp", b"isom" + b"\0" * 4) + box(b"moov", mvhd))
+        assert media_minutes(str(t / "f.mkv")) == 164.5 and media_minutes(str(t / "g.mp4")) == 90
+        assert [media_minutes(str(t / x)) for x in ("a.mkv", "b.mkv", "c.mp4", "absent.mkv")] == [0, 0, 0, 0]
+        # version longue choisie, plus courte que l'actuelle : écartée ; égale, plus longue ou inconnue : non
+        from .importer import slim_shorter
+        arr_saved, runtime = common.arr_api, ["3:09:20"]
+        common.arr_api = lambda *a, **k: [{"mediaInfo": {"runTime": runtime[0]}}]
+        try:
+            e, new = {"kind": "movie", "id": 1, "long": ["director's cut"]}, [{"path": str(t / "f.mkv")}]
+            assert slim_shorter(common.RADARR, e, new) == "plus courte que l'actuelle (2 h 44 au lieu de 3 h 09)"
+            assert slim_shorter(common.RADARR, {**e, "long": []}, new) == ""         # allègement : comme avant
+            assert slim_shorter(common.RADARR, e, [{"path": str(t / "a.mkv")}]) == ""
+            for runtime[0] in ("2:45:00", "2:24:00", ""):
+                assert slim_shorter(common.RADARR, e, new) == ""
+        finally:
+            common.arr_api = arr_saved
         (t / "d.avi").write_bytes(b"RIFF" + b"\0" * 40)
         (t / "e.mkv").write_bytes(head[:6])
         for bad in ("d.avi", "e.mkv"):
@@ -1453,7 +1475,8 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
     import tempfile
     from . import longcuts, manual
     from .engine import slim_set_long_scan
-    from .rules import _slim_cut, slim_long_kinds, slim_long_rows, slim_search_rows
+    from .rules import (_slim_cut, slim_current_cut, slim_long_have, slim_long_kinds, slim_long_rows,
+                        slim_search_rows)
     from .web import slim_overview
 
     def cut(title, size, score=4300, edition="Extended Cut", cfs=None, **kw):
@@ -1480,15 +1503,29 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             cut("bloquee", 26, 4800, rej=["Release in blocklist"]), cut("sans raison", 26, 4800),
             cut("faible", 25, 3000, rej=[same]), rel("cinema", 26, 4800, full, rej=[same])]
     rows = slim_long_rows(rels, film, runtime=120)
-    assert [r["title"] for r in rows] == ["longue", "enorme", "director", "faible"], rows
+    assert [r["title"] for r in rows] == ["longue", "director", "faible", "enorme"], rows   # > 150 % : après
     why = {r["title"]: r["why"] for r in rows}
     assert why["longue"] == "" and "taille maximale" in why["enorme"] and "remplacer ensuite" in why["faible"]
-    assert [r["title"] for r in slim_long_rows(rels, film, rejected=["longue"])][0] == "enorme"
+    assert [r["title"] for r in slim_long_rows(rels, film, rejected=["longue"])][0] == "director"
     assert slim_long_rows(rels, []) == [] and slim_long_rows([], film) == []
-    # actuel déjà en version longue : par son nom, son format ou sa durée
-    for f in (dict(film[0], edition="Extended"), dict(film[0], mediaInfo={"runTime": "2:20:00"}),
-              dict(film[0], customFormats=[{"name": n} for n in full + ["Special Edition"]])):
-        assert slim_long_rows(rels, [f], runtime=120) == []
+    # actuel déjà en version longue : les autres montages seulement
+    se = [{"name": n} for n in full + ["Special Edition"]]
+    ext = dict(film[0], edition="Extended", customFormats=se, mediaInfo={"runTime": "2:41:20"})
+    assert [r["title"] for r in slim_long_rows(rels, [ext], runtime=120)] == ["director"]
+    assert slim_current_cut([ext], 120) == "version longue, 2 h 41 au lieu de 2 h 00 sur TMDb"
+    assert slim_current_cut(film, 120) == "version cinéma"
+    assert [r["title"] for r in slim_search_rows(rels, [ext], runtime=120) if r["pickable"]] == ["director"]
+    dc = dict(ext, edition="Director's Cut")
+    assert [r["title"] for r in slim_long_rows(rels, [dc], runtime=120)] == ["longue", "faible", "enorme"]
+    both = cut("les deux", 27, 4900, "Extended Director's Cut", rej=[same])
+    assert slim_long_rows([both], [dc], runtime=120) and slim_long_rows([rels[1]], [dict(ext, edition=both["edition"])]) == []
+    fr = dict(film[0], sceneName="Film.2003.VERSION.LONGUE.MULTi.2160p", customFormats=se)
+    assert slim_long_have([fr], 120) == {"version longue"}
+    assert slim_long_rows([cut("u", 24, 4800, "Unrated", rej=[same])], [dict(ext, edition="Uncut")]) == []
+    # plus longue sans dire laquelle, ou durée illisible : rien ; édition spéciale pas plus longue : comme la version cinéma
+    assert slim_long_rows(rels, [dict(film[0], mediaInfo={"runTime": "2:20:00"})], runtime=120) == []
+    assert slim_long_rows(rels, [dict(film[0], customFormats=se)], runtime=120) == []
+    assert slim_long_have([dict(film[0], customFormats=se, mediaInfo={"runTime": "2:01:00"})], 120) == set()
     # recherche à la main : proposée même plus lourde ; Délest seul, jamais
     by = {r["title"]: r for r in slim_search_rows(rels, film, runtime=120)}
     assert by["longue"]["pickable"] and by["longue"]["match"] and by["longue"]["long"] == ["version longue"]
@@ -1510,7 +1547,8 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
                 "movieFile": dict(f1, id=id_ * 11), **kw}
     movies = [movie(1, "Lourd", 5), movie(2, "Leger", 10, movieFile=dict(f1, id=22, size=2 * G)),
               movie(3, "Connu", 900, movieFile=dict(f1, id=33, size=2 * G)),
-              movie(4, "DejaLong", 999, movieFile=dict(f1, id=44, edition="Extended")),
+              movie(4, "DejaLong", 999, movieFile=dict(f1, id=44, mediaInfo={"runTime": "2:41:00"})),
+              movie(7, "Extended", 999, monitored=False, movieFile=dict(f1, id=77, edition="Extended")),
               movie(5, "NonSuivi", 999, monitored=False), movie(6, "SansFichier", 999, hasFile=False)]
     saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api,
              longcuts.notify, state.SLIM_LONG_SCAN)
@@ -1608,6 +1646,21 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             movies[0]["movieFile"] = dict(f1, id=99, edition="Extended")
             longcuts.long_tick(now + 26 * 3600)
             assert "movie:1" not in longcuts.long_load()["found"]
+            # choisi l'extended : le director's cut laissé de côté ne revient pas, un nouveau montage si
+            n = len(told)
+            longcuts.long_note("movie:1", movies[0], [movies[0]["movieFile"]], rels, None, 120, now=now + 26 * 3601)
+            assert "movie:1" not in longcuts.long_load()["found"] and len(told) == n
+            longcuts.long_note("movie:1", movies[0], [movies[0]["movieFile"]], redux, None, 120, now=now + 26 * 3602)
+            assert longcuts.long_load()["found"]["movie:1"]["kinds"] == ["redux"] and len(told) == n + 1
+            # déjà en extended, jamais choisi ici : un autre montage est signalé
+            slot = next(m for m in movies if m["id"] == 7)
+            slot["monitored"] = True
+            assert longcuts.long_note("movie:7", slot, [slot["movieFile"]], rels, None, 120) == 1
+            assert told[-1][1] == "Autre version longue disponible" and "version longue" in told[-1][2] \
+                and "director's cut : 24.0 Go" in told[-1][2] and "Durée vérifiée" in told[-1][2]
+            o = {e["key"]: e for e in slim_overview(refresh=True)["long"]["items"]}
+            assert o["movie:7"]["current"] == "version longue"
+            slot["monitored"] = False
             assert _slim_cut([movies[0]["movieFile"]], 120)[0]           # plus jamais la version cinéma
             # réglage : 0 = arrêtée, bornes, gardé au redémarrage, .env
             for bad in (5, 9999, "60", True):

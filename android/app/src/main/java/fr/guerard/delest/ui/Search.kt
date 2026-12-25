@@ -183,7 +183,7 @@ fun SearchDialog(item: Item, vm: DelestViewModel, subtitles: String, longOnly: B
                         "« ${r.title} » (${bytes(r.size)}" + (if (before > 0) ", ${pct(r.size / before)} de l'actuel" else "") +
                             ") remplacera « ${item.label} ».\n\n" +
                             (if (r.long.isNotEmpty()) "Version : ${r.long.joinToString(", ")}. Ton fichier actuel " +
-                                "(version cinéma) sera remplacé.\n\n" else "") + "Ses langues seront vérifiées à son arrivée : " +
+                                "sera remplacé, sauf si elle s'avère plus courte que lui.\n\n" else "") + "Ses langues seront vérifiées à son arrivée : " +
                             "s'il en manque, elle sera écartée et l'ancien fichier restera.",
                     )
                 },
@@ -229,7 +229,7 @@ private fun SearchRow(r: SearchRel, s: SearchState, busy: Boolean, onPick: () ->
                 Pill(r.step, if (r.stage == 9) status.ok else if (r.long.isNotEmpty()) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant)
                 if (r.auto) Pill("le choix de Délest", status.ok)
-                if (r.rejectedBefore) Pill("déjà écartée (langues)", status.warn)
+                if (r.rejectedBefore) Pill("déjà écartée", status.warn)
                 if (s.grabbed == r.guid) Pill("prise", status.ok)
             }
             if (r.why.isNotEmpty()) Text(r.why, style = MaterialTheme.typography.bodySmall)

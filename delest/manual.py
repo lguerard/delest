@@ -8,7 +8,7 @@ from typing import Dict, Optional, Tuple
 from . import common
 from .common import log
 from .engine import _slim_take, _slim_title_releases, slim_sonarr_v5
-from .longcuts import long_note
+from .longcuts import long_chosen, long_note
 from .rules import (_slim_poster, slim_explain, slim_floors, slim_movie_status,
                     slim_search_rows, slim_season_status)
 from .state import _SLIM_LOCK, load_slim_state, save_slim_state, _slim_ui_cache, slim_record
@@ -154,6 +154,8 @@ def grab(key: str, guid, now: Optional[float] = None) -> Dict:
     except Exception:
         job.pop("grabbed", None)
         raise
+    if row.get("long"):
+        long_chosen(key)
     with _SLIM_LOCK:
         st = load_slim_state()
         st["checked"][key] = now

@@ -29,8 +29,9 @@ old file.
   also set from the page and the app, 1 to 10); when full, Délest waits for
   one to be imported before checking the next title. A replacement that has
   not arrived after 7 days is given up.
-- **Longer cuts pointed out**: movies you have in their theatrical cut and that
-  exist in a longer one are listed on the page, to take or not (see below).
+- **Longer cuts pointed out**: movies that exist in a longer cut, or in
+  another cut than the long one already there, are listed on the page, to take
+  or not (see below).
 
 ## Imports
 
@@ -146,17 +147,22 @@ have taken (score, exact size), as long as it is lighter than the current
 file; it arrives and replaces the old file like the others, languages checked
 on import. One at a time per title.
 
-**Longer cuts**: the "Versions longues" tab lists movies whose file is the
-theatrical cut and for which the indexers have a longer one (extended,
-director's cut, uncut, final cut…, or "version longue" in the name), at the
-same resolution or better and with the same content (French audio, HDR…). One
-notification per cut found (once). "Choisir…" searches the movie again and offers those
-cuts, even heavier ones; the one taken replaces the old file once its
-languages are checked, and Délest never goes back to the theatrical cut.
-Without a choice, it only takes a longer cut when it is much lighter, like any
-other lightening. "masquer": stop pointing out this movie. Longer cuts are
-spotted during the usual checks, with no extra request, and by a separate
-search for the movies Délest does not check (already light): one movie every
+**Longer cuts**: the "Versions longues" tab lists movies for which the
+indexers have a long cut that the file is not (extended, director's cut,
+uncut, final cut…, or "version longue" in the name), at the same resolution or
+better and with the same content (French audio, HDR…). One notification per
+cut found (once). "Choisir…" searches the movie again and offers those cuts,
+even heavier ones; the one taken replaces the old file once its languages are
+checked, and Délest never goes back to the theatrical cut. Without a choice,
+it only takes a longer cut when it is much lighter, like any other lightening.
+"masquer": stop pointing out this movie. For a movie already in a long cut,
+these are the other cuts (a director's cut when you have the extended one): no
+indexer gives their runtime, so Délest reads it from the downloaded file and
+rejects a cut shorter than the current one; nothing is pointed out when the
+file's name does not say which cut it is. Once a cut is chosen and imported,
+those left aside are not offered again. Longer cuts are spotted during the
+usual checks, with no extra request, and by a separate search for the movies
+Délest does not check (already light): one movie every
 `DELEST_LONG_SCAN_MINUTES`, best known first, each looked at again after 60
 days; the pace is set in the tab, down to stopped. Movies only.
 
