@@ -167,7 +167,9 @@ vérifications habituelles, sans requête de plus, et par une recherche à part
 pour les films que Délest ne vérifie pas (déjà légers) : un film toutes les
 `DELEST_LONG_SCAN_MINUTES`, les plus connus d'abord, chacun revu après 60
 jours ; le rythme se règle dans l'onglet, jusqu'à l'arrêt. Séries non
-concernées.
+concernées. La version est lue dans le titre de la release, et dans tous les
+noms qu'a eus le fichier (« Director.Cut », « DC », « Version intégrale »…
+compris) ; la description d'un torrent n'est pas transmise par Radarr.
 
 **Dossiers non suivis** : l'onglet « Non suivis » liste les dossiers des
 dossiers racines de Radarr/Sonarr qu'aucun des deux ne suit (déposés à la
