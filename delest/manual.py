@@ -8,6 +8,7 @@ from typing import Dict, Optional, Tuple
 from . import common
 from .common import log
 from .engine import _slim_take, _slim_title_releases, slim_sonarr_v5
+from .longcuts import long_note
 from .rules import (_slim_poster, slim_explain, slim_floors, slim_movie_status,
                     slim_search_rows, slim_season_status)
 from .state import _SLIM_LOCK, load_slim_state, save_slim_state, _slim_ui_cache, slim_record
@@ -97,6 +98,8 @@ def _run(job: Dict, kind: str, id_: int, season: Optional[int]) -> None:
         with _SLIM_LOCK:
             rejected = load_slim_state().get("rejected", {}).get(job["key"])
         rows = slim_search_rows(releases, files, season, content, runtime, rejected)
+        if kind == "movie":
+            long_note(job["key"], item, files, releases, content, runtime, rejected)
         before = sum(f.get("size") or 0 for f in files)
         job.update({
             "label": label, "kind": kind, "before": before, "seen": len(releases), "rows": rows,
@@ -147,7 +150,7 @@ def grab(key: str, guid, now: Optional[float] = None) -> Dict:
             raise ValueError("un remplacement de ce titre est déjà en attente")
     try:
         took = _slim_take(job["_target"], key, {**job["_meta"], "at": now}, job["_entry"],
-                          release, now, by_hand=True)
+                          release, now, by_hand=True, long=row.get("long"))
     except Exception:
         job.pop("grabbed", None)
         raise

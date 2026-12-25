@@ -162,6 +162,38 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setLongScan(minutes: Int?) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.setLongScan(minutes)
+                _state.update {
+                    it.copy(message = "Recherche des versions longues : " + when (minutes) {
+                        null -> "valeur du .env"
+                        0 -> "arrêtée"
+                        else -> "un film toutes les " + every(minutes.toDouble())
+                    })
+                }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Réglage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
+    fun longHide(key: String, label: String, hidden: Boolean) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.longHide(key, label, hidden)
+                _state.update { it.copy(message = "« $label » " + if (hidden) "masqué" else "affiché") }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Masquage refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     private fun need(): Api = api() ?: throw ApiError("pas de serveur")
 
     /** A recent search of this title is shown as is; otherwise a new one starts. */

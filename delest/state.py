@@ -30,6 +30,11 @@ SLIM_SEASON_MIN_AGE_DAYS = float(env("DELEST_SEASON_MIN_AGE_DAYS", "14") or 14)
 SLIM_MAX_PENDING = int(env("DELEST_MAX_PENDING", "3") or 3)
 SLIM_MAX_PENDING_ENV = SLIM_MAX_PENDING  # valeur du .env ; la page peut la remplacer
 SLIM_MAX_PENDING_BOUNDS = (1, 10)        # remplacements en parallèle acceptés depuis Délest
+# Recherche à part des versions longues (longcuts) : un film toutes les N
+# minutes, 0 = jamais ; la page peut la remplacer.
+SLIM_LONG_SCAN = max(0.0, float(env("DELEST_LONG_SCAN_MINUTES", "120") or 0)) * 60
+SLIM_LONG_SCAN_ENV = SLIM_LONG_SCAN
+SLIM_LONG_SCAN_BOUNDS = (30, 1440)
 SLIM_STATE_FILE = CONFIG_DIR / "slim_state.json"
 SLIM_PENDING_DAYS = 7
 # Formats qui disent ce qu'il y a DANS le fichier : jamais perdus en allégeant,

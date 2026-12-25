@@ -16,8 +16,8 @@ from .state import (
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
 from .rules import (
-    slim_content, slim_explain, slim_floors, slim_mark_rejected, slim_movie_candidates, slim_pick,
-    _slim_poster, slim_season_candidates, slim_why_not,
+    slim_content, slim_explain, slim_floors, slim_long_kinds, slim_mark_rejected,
+    slim_movie_candidates, slim_pick, _slim_poster, slim_season_candidates, slim_why_not,
 )
 
 
@@ -78,8 +78,11 @@ def _slim_title_releases(target, kind: str, item: Dict, season: Optional[int]):
 
 
 def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float,
-               by_hand: bool = False) -> Optional[Tuple[str, Dict]]:
+               by_hand: bool = False, long: Optional[list] = None) -> Optional[Tuple[str, Dict]]:
     """Grabber ``pick`` pour le titre ``key`` : journal, historique, notification.
+
+    ``long`` : les versions longues qu'elle nomme, choisie pour remplacer une
+    version cinéma (elle peut être plus lourde).
 
     Returns
     -------
@@ -88,20 +91,22 @@ def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float
         reste inconnu (l'import normal s'en chargera, ou rien).
     """
     label, before = meta["label"], meta.get("before") or 0
-    how = " (choisie à la main)" if by_hand else ""
+    how = (" (version longue choisie à la main)" if long else
+           " (choisie à la main)" if by_hand else "")
     h = _slim_grab(target, pick)
     log(f"slim: {label}: {fmt_size(before)} -> {fmt_size(pick['size'])} "
         f"with '{pick.get('title')}' (score {pick.get('customFormatScore')}){how}, "
         f"hash {h or 'unknown'}")
     slim_record(key, {**meta, "result": "grabbed", "reason": "", "after": pick["size"],
-                      "release": pick.get("title"), "by_hand": by_hand},
+                      "release": pick.get("title"), "by_hand": by_hand, "long": long or []},
                 f"{fmt_size(before)} -> {fmt_size(pick['size'])} : {pick.get('title')}{how}")
-    notify("slim", "Allègement", f"{label}\n{fmt_size(before)} → {fmt_size(pick['size'])}\n"
+    notify("slim", "Version longue" if long else "Allègement",
+           f"{label}\n{fmt_size(before)} → {fmt_size(pick['size'])}\n"
            f"{pick.get('title')}{how}", ("feather",))
     if not h:
         return None
     return h, {**entry, "key": key, "kind": meta["kind"], "label": label, "since": now,
-               "before": before, "after": pick["size"], "title": pick.get("title")}
+               "before": before, "after": pick["size"], "title": pick.get("title"), "long": long or []}
 
 
 def slim_sonarr_v5(target) -> bool:
@@ -209,6 +214,11 @@ def slim_tick(now: Optional[float] = None) -> None:
         _slim_alert_clear(target[0])
         _slim_alert_clear("slim")
         found["checked"] = key
+        # Les releases sont là : ses versions longues aussi, sauf s'il en prend une plus légère.
+        if kind == "movie" and not slim_long_kinds(pick or {}):
+            from .longcuts import long_note
+            long_note(key, item, files, releases, content, runtime,
+                      st.get("rejected", {}).get(key), now)
         before = sum(f.get("size") or 0 for f in files)
         meta["before"] = before
         meta["explain"] = slim_explain(releases, files, entry.get("season"), content,
@@ -250,10 +260,19 @@ def slim_start() -> None:
     la page (10/12/2026, encore dans flood-sync : sa boucle figée)."""
     if not state.SLIM_ENABLED or (state._slim_thread and state._slim_thread.is_alive()):
         return
-    if time.time() - state._slim_last < state.SLIM_INTERVAL:
+    from .longcuts import long_due, long_tick
+
+    tour = time.time() - state._slim_last >= state.SLIM_INTERVAL
+    if not tour and not long_due():
         return
 
     def run():
+        if not tour:                      # la vérification d'abord ; jamais deux à la fois
+            try:
+                long_tick()
+            except Exception as exc:
+                log(f"slim: longer cuts: {exc}, next try in {state.SLIM_LONG_SCAN / 60:g} min")
+            return
         try:
             slim_tick()
         except Exception as exc:  # indexeurs ou *arr injoignables : au prochain tour
@@ -300,6 +319,7 @@ def slim_settings_load() -> None:
     """Appliquer les réglages choisis dans Délest (ils priment sur le .env)."""
     state.SLIM_INTERVAL, media.SLIM_SUBTITLES = SLIM_INTERVAL_ENV, media.SLIM_SUBTITLES_ENV
     state.SLIM_RATIO, state.SLIM_MAX_PENDING = SLIM_RATIO_ENV, SLIM_MAX_PENDING_ENV
+    state.SLIM_LONG_SCAN = state.SLIM_LONG_SCAN_ENV
     try:
         data = _slim_settings_read()
     except Exception as exc:
@@ -325,6 +345,42 @@ def slim_settings_load() -> None:
             state.SLIM_MAX_PENDING = _slim_check_max_pending(data["max_pending"])
     except Exception as exc:
         log(f"slim: parallel replacements setting unreadable ({exc}), using the .env value")
+    try:
+        if data.get("long_scan_min") is not None:
+            state.SLIM_LONG_SCAN = _slim_check_long_scan(data["long_scan_min"]) * 60
+    except Exception as exc:
+        log(f"slim: longer cuts setting unreadable ({exc}), using the .env value")
+
+
+def _slim_check_long_scan(minutes) -> float:
+    """Pure : minutes valides entre deux recherches de versions longues (0 :
+    jamais), sinon ValueError."""
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
+        raise ValueError("nombre de minutes attendu")
+    lo, hi = state.SLIM_LONG_SCAN_BOUNDS
+    if minutes != 0 and not lo <= minutes <= hi:
+        raise ValueError(f"0 (jamais), ou entre {lo} et {hi} minutes")
+    return float(minutes)
+
+
+def slim_set_long_scan(minutes: Optional[float]) -> None:
+    """Rythme de la recherche des versions longues, choisi dans Délest ; 0 =
+    jamais (celles vues pendant les vérifications restent signalées) ; None =
+    revenir au .env."""
+    if minutes is None:
+        _slim_settings_write(long_scan_min=None)
+        state.SLIM_LONG_SCAN = state.SLIM_LONG_SCAN_ENV
+    else:
+        minutes = _slim_check_long_scan(minutes)
+        _slim_settings_write(long_scan_min=minutes)
+        state.SLIM_LONG_SCAN = minutes * 60
+    _slim_ui_cache.clear()
+    text = f"un film toutes les {state.SLIM_LONG_SCAN / 60:g} min" if state.SLIM_LONG_SCAN else "arrêtée"
+    log(f"slim: longer cuts search set to {state.SLIM_LONG_SCAN / 60:g} min from Délest"
+        + (" (back to the .env value)" if minutes is None else ""))
+    slim_record(None, {"result": "settings", "label": "Délest"},
+                f"recherche des versions longues : {text}"
+                + (" (valeur du .env)" if minutes is None else ""))
 
 
 def _slim_check_max_pending(n) -> int:

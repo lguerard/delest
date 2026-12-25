@@ -159,6 +159,7 @@ svg.i { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 .p-failed, .p-lost, .p-rejected { --c: var(--bad); }
 .p-alert, .p-pending { --c: var(--warn); }
 .p-old, .p-settings, .p-adopted { --c: var(--info); }
+.p-long { --c: var(--accent); }
 .kind { font-size: 11px; font-weight: 650; color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
   padding: 0 6px; white-space: nowrap; margin-top: 2px; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
@@ -448,9 +449,9 @@ function titleEl(r) {
     url ? h("a", { href: url, target: "_blank", rel: "noopener", text: r.label }) : r.label);
 }
 const RESULT = {
-  grabbed: "Allègement lancé", imported: "Remplacé", nothing: "Rien de plus léger",
+  grabbed: "Remplacement lancé", imported: "Remplacé", nothing: "Rien de plus léger",
   failed: "Échec", lost: "Abandonné", alert: "Alerte", old: "Vérifié", settings: "Réglage",
-  rejected: "Écarté (langues)", adopted: "Rattaché",
+  rejected: "Écarté (langues)", adopted: "Rattaché", long: "Version longue",
 };
 const GROUPS = {
   checked: "Vérifiés récemment (revus après le délai)", failed: "Mis de côté 24 h (échec ou release écartée)",
@@ -486,8 +487,13 @@ function checkedList() {
 }
 
 // Jauge : la release face à la taille actuelle, avec la limite (ratio) en repère.
-function gauge(before, after, label) {
+// Une version longue choisie n'a pas de limite : seule la différence compte.
+const isLong = (t) => !!(t && (t.long || []).length);
+function gauge(before, after, label, long) {
   if (!before || !after) return null;
+  if (long) return h("div", { class: "gauge" }, h("div", { class: "lab" },
+    h("span", {}, label, " ", h("b", { text: size(after) }), " · au lieu de " + size(before)),
+    h("span", { text: (after > before ? "+" : "−") + size(Math.abs(after - before)) + " · version longue" })));
   const r = after / before, lim = data.settings.ratio, ok = r <= lim;
   return h("div", { class: "gauge" },
     h("div", { class: "track" },
@@ -536,7 +542,7 @@ function viewChecked() {
   return h("div", { class: "list" }, list.slice(0, 400).map((t) => {
     let why = t.reason || "", g = null, rel = null;
     if (t.result === "grabbed" || t.result === "imported") {
-      g = gauge(t.before, t.after, t.result === "imported" ? "Remplacé par" : "Arrive :");
+      g = gauge(t.before, t.after, t.result === "imported" ? "Remplacé par" : "Arrive :", isLong(t));
       why = t.result === "imported" && (t.bazarr_subs || []).length
         ? "Sous-titres " + t.bazarr_subs.join(", ") + " : aucun intégré, Bazarr les ajoute." : "";
       rel = t.release ? h("div", { class: "release", text: t.release }) : null;
@@ -613,13 +619,13 @@ function viewPending() {
     return h("article", { class: "card item" }, poster(r), h("div", { class: "body" },
       h("div", { class: "head" }, titleEl(r), kindTag(r.kind)),
       h("div", { class: "line" }, pill("pending", "En cours"), h("span", { class: "meta", text: "lancé " + ago(p.since) + " · " + when(p.since) })),
-      gauge(p.before, p.after, "Arrive :"),
+      gauge(p.before, p.after, "Arrive :", isLong(p)),
       p.title ? h("div", { class: "release", text: p.title }) : null,
       h("div", { class: "progress" }, h("i"))));
   }));
 }
 
-const EV_COLOR = { grabbed: "ok", imported: "ok", nothing: "muted", failed: "bad", lost: "bad", rejected: "bad", adopted: "info", alert: "warn", settings: "info", old: "info" };
+const EV_COLOR = { grabbed: "ok", imported: "ok", nothing: "muted", failed: "bad", lost: "bad", rejected: "bad", adopted: "info", long: "accent", alert: "warn", settings: "info", old: "info" };
 function viewEvents() {
   const list = data.events.filter((e) => matches({ label: e.label || "", key: e.key || "" }))
     .sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -774,10 +780,74 @@ function viewUnmanaged() {
   return h("div", {}, parts);
 }
 
+// Versions longues : films en version cinéma dont une version longue existe,
+// vue pendant les vérifications ou par la recherche à part. Rien n'est pris
+// sans un choix : « Choisir… » relance la recherche du film, puis « Prendre ».
+async function longHide(it, hidden) {
+  await post("api/long/hide", { key: it.key, hidden: hidden, label: it.label }, "Masquage");
+}
+function longScan(L) {
+  const cur = L.scan_min, [lo, hi] = L.scan_bounds || [30, 1440];
+  const opts = [...new Set([0, 30, 60, 120, 240, 480, 720, 1440, cur])]
+    .filter((m) => m === 0 || m === cur || (m >= lo && m <= hi)).sort((a, b) => a - b);
+  const left = Math.max(0, L.total - L.seen);
+  return h("div", { class: "card stat", style: { marginBottom: "14px" } },
+    h("div", { class: "k" }, icon("search"), "Recherche des versions longues"),
+    h("select", { "aria-label": "Rythme de la recherche des versions longues", id: "longscan",
+      onchange: (e) => saveLongScan(Number(e.target.value)) },
+      opts.map((m) => h("option", { value: String(m), selected: m === cur ? "selected" : null },
+        m ? "un film toutes les " + every(m) : "arrêtée"))),
+    h("div", { class: "d" }, L.seen + " film(s) regardé(s) sur " + L.total +
+      (cur && left ? ", le reste d'ici " + duration(left * cur) + " au plus" : "") + " · revus après " + L.recheck_days + " j",
+      L.scan_overridden ? [" · choisi ici (.env : " + (L.scan_env_min ? every(L.scan_env_min) : "arrêtée") + ") · ",
+        h("button", { class: "linkbtn", type: "button", onclick: () => saveLongScan(null) }, "rétablir")] : null),
+    h("div", { class: "d", text: cur ? "Une recherche de plus aux indexeurs à chaque film ; ceux que Délest vérifie déjà n'en demandent pas."
+      : "Celles que Délest voit pendant ses vérifications habituelles restent signalées." }));
+}
+function duration(m) {
+  return m < 90 ? Math.round(m) + " min" : m < 2880 ? Math.round(m / 60) + " h" : Math.round(m / 1440) + " j";
+}
+function longCard(it) {
+  const best = it.rows[0], more = it.rows.length - 1, diff = best.size - it.before;
+  const kinds = [...new Set(it.rows.flatMap((r) => r.long || []))];
+  return h("article", { class: "card item" }, poster(it), h("div", { class: "body" },
+    h("div", { class: "head" }, titleEl(it), h("span", { class: "acts" },
+      h("button", { class: "btn", type: "button", onclick: () => openSearch(it.key, it.label, true) }, "Choisir…"),
+      h("button", { class: "act", type: "button", title: "Ne plus signaler ce film (rétablissable)", "aria-label": "masquer",
+        onclick: () => longHide(it, true) }, icon("ban"), h("span", { class: "lbl", text: "masquer" })))),
+    h("div", { class: "line" }, kinds.map((k) => pill("long", k)),
+      h("span", { class: "meta", text: it.count + " release(s) · vue(s) " + ago(it.seen) })),
+    h("div", { class: "why", style: { marginTop: "6px" } }, "La mieux notée : ", h("b", { text: size(best.size) }),
+      " (l'actuel : " + size(it.before) + ", " + (diff >= 0 ? "+" : "−") + size(Math.abs(diff)) + ")"),
+    h("div", { class: "release", text: best.title }),
+    h("div", { class: "meta", style: { marginTop: "4px" }, text: [best.indexer, best.resolution ? best.resolution + "p" : "",
+      formats(best).filter((f) => f !== "version longue").join(" · "), (best.languages || []).join(", "),
+      best.seeders != null ? best.seeders + " source(s)" : ""].filter(Boolean).join(" — ") }),
+    best.why ? h("div", { class: "meta", style: { color: "var(--warn)", marginTop: "4px" }, text: best.why }) : null,
+    more ? moreBox("l:" + it.key, more + " autre(s)", h("div", { class: "rels" }, it.rows.slice(1).map((r) =>
+      h("div", { class: "rel" }, h("div", { class: "release", style: { marginTop: 0 }, text: r.title }),
+        h("div", { class: "n", text: size(r.size) })))))
+      : null));
+}
+function viewLong() {
+  const L = data.long || { items: [], hidden: [] };
+  const items = L.items.filter(matches), hidden = L.hidden.filter(matches);
+  const parts = [longScan(L), h("div", { class: "meta", style: { margin: "0 2px 12px" }, text: "Films que tu as en version cinéma " +
+    "et qui existent en version plus longue, avec la même résolution (ou mieux), la même VF et le même HDR que ton fichier. " +
+    "Délest ne prend jamais seul une version plus lourde : c'est toi qui choisis." })];
+  parts.push(items.length ? h("div", { class: "list" }, items.slice(0, 300).map(longCard))
+    : empty("film", L.items.length ? "Aucun film ne correspond." : "Aucune version longue trouvée pour l'instant."));
+  if (hidden.length) parts.push(umGroup("long:hidden", "Masqués", hidden,
+    h("ul", { class: "glist" }, hidden.map((it) => h("li", {}, h("span", { class: "title", text: it.label }),
+      h("button", { class: "act back", type: "button", onclick: () => longHide(it, false) }, icon("undo"), h("span", { class: "lbl", text: "afficher" })))))));
+  return h("div", {}, parts);
+}
+
 const TABS = [
   ["checked", "Vérifiés", () => checkedList().length, viewChecked],
   ["queue", "File d'attente", () => data.rows.filter((r) => r.status === "candidate").length, viewQueue],
   ["pending", "En cours", () => data.pending.length, viewPending],
+  ["long", "Versions longues", () => ((data.long || {}).items || []).length, viewLong],
   ["excluded", "Exclus", () => data.rows.filter((r) => r.status !== "candidate").length, viewExcluded],
   ["events", "Journal", () => data.events.length, viewEvents],
   ["unmanaged", "Non suivis", () => ((data.unmanaged || {}).items || []).filter((i) => !i.hidden && !umDup(i)).length, viewUnmanaged],
@@ -815,7 +885,7 @@ function ring(frac) {
 function renderTop() {
   const st_ = data.settings, st = data.status, now = Date.now() / 1000;
   const titles = Object.values(data.titles);
-  const imp = titles.filter((t) => t.result === "imported" && t.before && t.after).sort((a, b) => a.at - b.at);
+  const imp = titles.filter((t) => t.result === "imported" && t.before && t.after && !isLong(t)).sort((a, b) => a.at - b.at);
   const saved = imp.reduce((a, t) => a + (t.before - t.after), 0);
   const avg = imp.length ? 1 - imp.reduce((a, t) => a + t.after, 0) / imp.reduce((a, t) => a + t.before, 0) : 0;
   let cum = 0;
@@ -1022,8 +1092,8 @@ async function getSearch(key) {
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
-async function openSearch(key, label) {
-  sheet = { key: key, label: label, st: { state: "running" } };
+async function openSearch(key, label, long) {
+  sheet = { key: key, label: label, long: !!long, st: { state: "running" } };
   renderSheet();
   try {
     const cur = await getSearch(key);       // résultats récents : montrés, relançables
@@ -1044,7 +1114,7 @@ async function pickRelease(row) {
   if (!sheet || sheet.busy) return;
   const before = sheet.st.before;
   if (!confirm("Télécharger « " + row.title + " » (" + size(row.size) + (before ? ", " + pct(row.size / before) + " de l'actuel" : "") +
-    ") pour remplacer « " + sheet.label + " » ?\n\nLes langues seront vérifiées à son arrivée : s'il en manque, il sera écarté et l'ancien fichier restera.")) return;
+    ") pour remplacer « " + sheet.label + " » ?\n\n" + (isLong(row) ? "Version : " + row.long.join(", ") + ". Ton fichier actuel (version cinéma) sera remplacé.\n\n" : "") + "Les langues seront vérifiées à son arrivée : s'il en manque, il sera écarté et l'ancien fichier restera.")) return;
   sheet.busy = true; renderSheet();
   try {
     const r = await api("api/grab", { key: sheet.key, guid: row.guid });
@@ -1078,16 +1148,19 @@ function renderSheet() {
     if (sheet.msg) kids.push(h("div", { class: "banner info" }, icon("check"), h("div", { text: sheet.msg })));
     // Celles qui gardent la résolution, le contenu et la version de l'actuel ;
     // les autres (jamais proposables) repliées.
-    const all = st.rows || [], good = all.filter((r) => r.match !== false), other = all.filter((r) => r.match === false);
+    // Ouverte depuis « Versions longues » : elles seules, le reste replié.
+    const keepRow = sheet.long ? isLong : (r) => r.match !== false;
+    const all = st.rows || [], good = all.filter(keepRow), other = all.filter((r) => !keepRow(r));
     const rows = sheet.all ? good.concat(other) : good;
-    if (!good.length) kids.push(empty("inbox", all.length ? "Aucune release au même contenu que l'actuel." : "Aucune release trouvée."));
+    if (!good.length) kids.push(empty("inbox", sheet.long ? "Plus aucune version longue proposée par les indexeurs." : all.length ? "Aucune release au même contenu que l'actuel." : "Aucune release trouvée."));
     kids.push(h("div", { class: "rels" }, rows.map((r) => h("div", { class: "rel" + (r.auto ? " auto" : "") + (r.pickable ? "" : " off") },
       h("div", {}, h("div", { class: "release", style: { marginTop: 0, color: "var(--ink)" }, text: r.title || "" }),
         h("div", { class: "meta", text: [r.indexer, r.resolution ? r.resolution + "p" : "", formats(r).join(" · "),
           (r.languages || []).join(", "), r.seeders != null ? r.seeders + " source(s)" : ""].filter(Boolean).join(" — ") })),
       h("div", { class: "n" }, size(r.size), h("div", { class: "meta", text: (st.before ? pct(r.size / st.before) + " · " : "") + "score " + r.score })),
-      h("div", { class: "stop" }, pill(r.stage === 9 ? "imported" : "nothing", r.step),
+      h("div", { class: "stop" }, pill(r.stage === 9 ? "imported" : isLong(r) ? "long" : "nothing", r.step),
         r.why ? h("span", { class: "meta", text: r.why }) : null,
+        isLong(r) && r.stage === 9 ? h("span", { class: "flag", text: r.long.join(", ") }) : null,
         r.auto ? h("span", { class: "flag", text: "le choix de Délest" }) : null,
         r.rejected_before ? h("span", { class: "flag warn", text: "déjà écartée (langues)" }) : null,
         st.grabbed === r.guid ? h("span", { class: "flag", text: "prise" })
@@ -1095,10 +1168,10 @@ function renderSheet() {
             onclick: () => pickRelease(r) }, "Prendre") : null)))));
     if (other.length) kids.push(h("button", { class: "linkbtn", type: "button", style: { marginTop: "10px" },
       onclick: () => { sheet.all = !sheet.all; renderSheet(); } },
-      sheet.all ? "masquer les " + other.length + " autres" : "voir les " + other.length +
-        " autres (résolution plus basse, contenu perdu ou autre version : jamais proposées)"));
+      sheet.all ? "masquer les " + other.length + " autres" : "voir les " + other.length + (sheet.long ? " autres releases" :
+        " autres (résolution plus basse, contenu perdu ou autre version : jamais proposées)")));
     const row = data && data.rows.find((x) => x.key === sheet.key);
-    if (row && requeueable(row)) kids.push(h("div", { class: "note", style: { marginTop: "12px" } },
+    if (row && !sheet.long && requeueable(row)) kids.push(h("div", { class: "note", style: { marginTop: "12px" } },
       "Plutôt laisser Délest choisir ? ", h("button", { class: "linkbtn", type: "button",
         onclick: () => { if (askRequeue(row)) closeSheet(); } }, "remettre en tête de file")));
   }
@@ -1178,6 +1251,7 @@ function saveExclude(key, excluded, label) { post("api/exclude", { key: key, exc
 function saveInterval(minutes) { post("api/settings", { interval_min: minutes }, "Réglage"); }
 function saveRatio(p) { post("api/settings", { ratio_pct: p }, "Réglage"); }
 function saveMaxPending(n) { post("api/settings", { max_pending: n }, "Réglage"); }
+function saveLongScan(minutes) { post("api/settings", { long_scan_min: minutes }, "Réglage"); }
 function saveSubs(spec) { post("api/settings", { subtitle_languages: spec }, "Réglage"); }
 
 async function load(refresh) {

@@ -269,6 +269,29 @@ def _slim_cut(files: list, runtime: Optional[float]) -> Tuple[bool, Set[str], fl
     return long_cut or bool(cut), cut, minutes
 
 
+# Versions plus longues à signaler, et leur nom. Pas « special » (une édition
+# spéciale est souvent le même montage) ni « despecialized ».
+SLIM_LONG_CUTS = {"extended": "version longue", "directors": "director's cut", "uncut": "uncut",
+                  "unrated": "unrated", "uncensored": "non censurée", "final": "final cut",
+                  "ultimate": "ultimate cut", "redux": "redux", "assembly": "assembly cut",
+                  "recut": "recut"}
+# Ce que Radarr n'extrait pas comme édition : les mots français, après l'année
+# (avant, c'est le titre du film).
+_LONG_FR = re.compile(r"\b(?:19|20)\d\d\b.*?\b(?:(version[ ._-]longue)|(non[ ._-]censur[eé]e?))\b", re.I)
+
+
+def slim_long_kinds(r: Dict) -> list:
+    """Pure : les versions longues que nomme une release ([] : aucune)."""
+    edition, title = str(r.get("edition") or ""), str(r.get("title") or "")
+    if "theatrical" in edition.lower():
+        return []
+    cuts = {c for c in _cut_key(edition) if c in SLIM_LONG_CUTS}
+    fr = _LONG_FR.search(title)
+    if fr:
+        cuts.add("extended" if fr.group(1) else "uncensored")
+    return [name for c, name in SLIM_LONG_CUTS.items() if c in cuts]
+
+
 # Étapes du tri d'une release (_slim_verdict), de la première écartée à la
 # retenue : plus l'étape est haute, plus la release est passée près.
 SLIM_STAGES = {1: "refusée par Radarr/Sonarr", 2: "pas un pack de la saison",
@@ -432,6 +455,46 @@ def slim_why_not(releases: list, files: list, season: Optional[int] = None,
             f"({pct:.0%} de l'actuel), il faut <= {state.SLIM_RATIO:.0%}")
 
 
+def slim_long_rows(releases: list, files: list, content: Optional[Set[str]] = None,
+                   runtime: Optional[float] = None, rejected=None) -> list:
+    """Pure : les versions longues d'un film dont le fichier est en version cinéma.
+
+    Même résolution ou mieux et même contenu (VF, HDR...) que l'actuel, à
+    n'importe quelle taille : c'est un choix de l'utilisateur, pas un
+    allègement. Une release que l'*arr refuse seulement pour sa taille
+    maximale (calculée sur la durée de la version cinéma) reste proposée,
+    avec la raison. La mieux notée d'abord, puis la plus légère. Vide quand
+    l'actuel est déjà une version longue.
+    """
+    ctx = _slim_context(releases, files, None, content, runtime)
+    if not ctx or ctx["long_cut"]:
+        return []
+    rejected, rows = set(rejected or ()), []
+    for r in releases:
+        kinds = slim_long_kinds(r)
+        reasons = [] if r.get("approved") else [str(x) for x in r.get("rejections") or []]
+        too_big = [x for x in reasons if "larger than maximum" in x.lower()]
+        if not kinds or r.get("title") in rejected or not r.get("size") \
+                or not (r.get("approved") or reasons) \
+                or not _slim_rejection_ok([x for x in reasons if x not in too_big]) \
+                or _resolution(r) < ctx["res_now"] or ctx["keep"] - _cf_names(r):
+            continue
+        notes = []
+        if too_big:
+            notes.append("au-dessus de la taille maximale réglée dans Radarr")
+        score = r.get("customFormatScore") or 0
+        if score + 500 <= max(ctx["best_score"] or 0, ctx["score_now"]):
+            notes.append("moins bien notée : Radarr pourrait la remplacer ensuite")
+        rows.append({
+            "guid": r.get("guid"), "title": r.get("title"), "indexer": r.get("indexer"),
+            "size": r["size"], "score": score, "resolution": _resolution(r),
+            "formats": sorted(_cf_names(r)), "long": kinds, "why": " ; ".join(notes),
+            "languages": [x.get("name") for x in r.get("languages") or []
+                          if isinstance(x, dict) and x.get("name")],
+            "seeders": r.get("seeders")})
+    return sorted(rows, key=lambda x: (-x["score"], x["size"]))
+
+
 def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
                      content: Optional[Set[str]] = None, runtime: Optional[float] = None,
                      rejected=None, limit: int = 80) -> list:
@@ -444,17 +507,25 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
     l'actuel ; le reste (taille exacte, score) est le choix de l'utilisateur. Une release déjà
     écartée après téléchargement (``rejected``) reste proposée : les langues
     sont de toute façon vérifiées à l'import. ``auto`` : celle que Délest
-    prendrait seul.
+    prendrait seul. ``long`` : pour un film en version cinéma, les versions
+    longues que nomme la release (voir slim_long_rows) ; proposée même plus
+    lourde.
     """
     ctx = _slim_context(releases, files, season, content, runtime)
     if not ctx:
         return []
     rejected = set(rejected or ())
     auto = slim_pick(slim_mark_rejected(releases, rejected), files, season, content, runtime)
+    longs = {} if season is not None else {
+        x["guid"]: x for x in slim_long_rows(releases, files, content, runtime) if x["guid"]}
     rows = []
     for r in releases:
         stage, why = _slim_verdict(r, ctx, state.SLIM_RATIO)
         size = r.get("size") or 0
+        long_cut = longs.get(r.get("guid"))
+        if long_cut and stage != SLIM_KEPT:
+            why = " ; ".join(x for x in ("" if size < ctx["size_now"] else "plus lourde que l'actuelle",
+                                         long_cut["why"]) if x)
         light = 0 < size < ctx["size_now"]
         match = stage >= SLIM_MATCH
         rows.append({
@@ -464,11 +535,12 @@ def slim_search_rows(releases: list, files: list, season: Optional[int] = None,
             "languages": [x.get("name") for x in r.get("languages") or []
                           if isinstance(x, dict) and x.get("name")],
             "protocol": r.get("protocol"), "seeders": r.get("seeders"), "age": r.get("age"),
-            "stage": stage, "step": SLIM_STAGES[stage],
-            "why": why or ("" if light else "pas plus légère que l'actuelle"),
-            "match": match,
+            "stage": stage,
+            "step": ", ".join(long_cut["long"]) if long_cut and stage != SLIM_KEPT else SLIM_STAGES[stage],
+            "why": why or ("" if light or long_cut else "pas plus légère que l'actuelle"),
+            "match": match or bool(long_cut), "long": long_cut["long"] if long_cut else [],
             "pickable": bool(r.get("guid") and r.get("indexerId") is not None
-                             and match and light),
+                             and (long_cut or match and light)),
             "auto": auto is r, "rejected_before": r.get("title") in rejected})
     rows.sort(key=lambda x: (not x["pickable"], -x["stage"], x["size"]))
     return rows[:limit]

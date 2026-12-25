@@ -81,6 +81,8 @@ data class Item(
     val after: Double? = null, val release: String? = null, val explain: Explain? = null,
     // Pending replacements:
     val since: Double? = null, val title: String? = null,
+    /** Longer cuts named by the release picked by hand (it may be heavier): not a lightening. */
+    val long: List<String> = emptyList(),
 )
 
 data class Event(val at: Double?, val result: String, val label: String?, val key: String?, val text: String?)
@@ -145,10 +147,26 @@ data class UmLookup(
     }
 }
 
+/** A movie owned in its theatrical cut that also exists in a longer one; [rows]: best first. */
+data class LongItem(
+    val movie: Item, val before: Double, val seen: Double?, val count: Int, val rows: List<SearchRel>,
+)
+
+/** Longer cuts found (delest/longcuts.py, long_overview) and the pace of their own search. */
+data class LongCuts(
+    val items: List<LongItem> = emptyList(), val hidden: List<Item> = emptyList(),
+    val total: Int = 0, val done: Int = 0, val recheckDays: Int = 60,
+    /** Minutes between two searches, 0 = stopped; the .env value; whether chosen in Délest. */
+    val scan: Int = 0, val scanEnv: Int = 0, val overridden: Boolean = false,
+    val lo: Int = 30, val hi: Int = 1440,
+)
+
 data class Overview(
     val generated: Double?, val settings: Settings, val status: Status,
     val pending: List<Item>, val rows: List<Item>, val titles: Map<String, Item>,
     val events: List<Event>, val guard: Guard?, val unmanaged: Unmanaged = Unmanaged(),
+    /** null: an older server, without this list. */
+    val long: LongCuts? = null,
 ) {
     /** The « Vérifiés » list: the history over each row, then rows checked before it existed. */
     val checked: List<Item> by lazy {
@@ -168,7 +186,7 @@ data class Overview(
             kind = t.kind, label = t.label.ifEmpty { row.label },
             poster = t.poster ?: row.poster, slug = t.slug ?: row.slug,
             reason = t.reason ?: row.reason, result = t.result, at = t.at, before = t.before,
-            after = t.after, release = t.release, explain = t.explain,
+            after = t.after, release = t.release, explain = t.explain, long = t.long,
         )
 
         fun parse(text: String): Overview {
@@ -237,6 +255,23 @@ data class Overview(
                         errors = u.obj("errors").strMap(),
                     )
                 } ?: Unmanaged(),
+                long = j.obj("long")?.let { l ->
+                    LongCuts(
+                        items = l.arr("items").objects().map {
+                            LongItem(
+                                movie = item(it, null), before = it.dbl("before") ?: 0.0, seen = it.dbl("seen"),
+                                count = (it.dbl("count") ?: 0.0).toInt(),
+                                rows = it.arr("rows").objects().map(SearchRel::parse),
+                            )
+                        }.filter { it.rows.isNotEmpty() },
+                        hidden = l.arr("hidden").objects().map { item(it, null) },
+                        total = (l.dbl("total") ?: 0.0).toInt(), done = (l.dbl("seen") ?: 0.0).toInt(),
+                        recheckDays = (l.dbl("recheck_days") ?: 60.0).toInt(),
+                        scan = (l.dbl("scan_min") ?: 0.0).toInt(), scanEnv = (l.dbl("scan_env_min") ?: 0.0).toInt(),
+                        overridden = l.bool("scan_overridden"),
+                        lo = l.arr("scan_bounds")?.optInt(0, 30) ?: 30, hi = l.arr("scan_bounds")?.optInt(1, 1440) ?: 1440,
+                    )
+                },
             )
         }
 
@@ -252,6 +287,7 @@ data class Overview(
                 rejected = (o.dbl("rejected") ?: 0.0).toInt(), result = o.str("result"), at = o.dbl("at"),
                 before = o.dbl("before"), after = o.dbl("after"), release = o.str("release"),
                 explain = o.obj("explain")?.let(::explain), since = o.dbl("since"), title = o.str("title"),
+                long = o.arr("long").strings(),
             )
         }
 
@@ -293,7 +329,23 @@ data class SearchRel(
     val auto: Boolean,
     /** Already rejected once for its languages (proposed again: they are checked on import). */
     val rejectedBefore: Boolean,
-)
+    /** Longer cuts it names, when the current file is the theatrical one: pickable even if heavier. */
+    val long: List<String> = emptyList(),
+) {
+    companion object {
+        fun parse(it: JSONObject) = SearchRel(
+            guid = it.str("guid") ?: "", title = it.str("title") ?: "", indexer = it.str("indexer"),
+            size = it.dbl("size") ?: 0.0, score = it.dbl("score") ?: 0.0,
+            resolution = it.dbl("resolution")?.toInt()?.takeIf { r -> r > 0 },
+            formats = it.arr("formats").strings(), languages = it.arr("languages").strings(),
+            seeders = it.dbl("seeders")?.toInt(), stage = (it.dbl("stage") ?: 0.0).toInt(),
+            step = it.str("step") ?: "", why = it.str("why") ?: "",
+            match = !it.has("match") || it.optBoolean("match", true),
+            pickable = it.bool("pickable"), auto = it.bool("auto"),
+            rejectedBefore = it.bool("rejected_before"), long = it.arr("long").strings(),
+        )
+    }
+}
 
 /** A search started by hand; state is none, running, done or error. */
 data class SearchState(
@@ -306,19 +358,7 @@ data class SearchState(
             return SearchState(
                 key = j.str("key") ?: "", state = j.str("state") ?: "none", label = j.str("label"),
                 before = j.dbl("before") ?: 0.0, seen = (j.dbl("seen") ?: 0.0).toInt(),
-                rows = j.arr("rows").objects().map {
-                    SearchRel(
-                        guid = it.str("guid") ?: "", title = it.str("title") ?: "", indexer = it.str("indexer"),
-                        size = it.dbl("size") ?: 0.0, score = it.dbl("score") ?: 0.0,
-                        resolution = it.dbl("resolution")?.toInt()?.takeIf { r -> r > 0 },
-                        formats = it.arr("formats").strings(), languages = it.arr("languages").strings(),
-                        seeders = it.dbl("seeders")?.toInt(), stage = (it.dbl("stage") ?: 0.0).toInt(),
-                        step = it.str("step") ?: "", why = it.str("why") ?: "",
-                        match = !it.has("match") || it.optBoolean("match", true),
-                        pickable = it.bool("pickable"), auto = it.bool("auto"),
-                        rejectedBefore = it.bool("rejected_before"),
-                    )
-                },
+                rows = j.arr("rows").objects().map(SearchRel::parse),
                 error = j.str("error"), done = j.dbl("done"), grabbed = j.str("grabbed"),
             )
         }

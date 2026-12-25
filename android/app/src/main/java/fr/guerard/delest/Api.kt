@@ -51,6 +51,18 @@ class Api(private val base: String) {
         Unit
     }
 
+    /** Minutes between two searches for longer cuts, 0 = never; null puts back the .env value. */
+    suspend fun setLongScan(minutes: Int?) = withContext(Dispatchers.IO) {
+        call("POST", "/api/settings", JSONObject().put("long_scan_min", minutes ?: JSONObject.NULL))
+        Unit
+    }
+
+    /** Stops (or resumes) pointing out a movie's longer cuts. */
+    suspend fun longHide(key: String, label: String, hidden: Boolean) = withContext(Dispatchers.IO) {
+        call("POST", "/api/long/hide", JSONObject().put("key", key).put("label", label).put("hidden", hidden))
+        Unit
+    }
+
     /** Starts a search of a title by hand (it runs on the server, up to 5 min). */
     suspend fun searchStart(key: String): SearchState = withContext(Dispatchers.IO) {
         SearchState.parse(call("POST", "/api/search", JSONObject().put("key", key)))

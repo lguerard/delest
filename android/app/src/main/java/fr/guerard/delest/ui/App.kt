@@ -163,7 +163,10 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     var pulling by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var unmanaged by rememberSaveable { mutableStateOf(false) }
+    var longCuts by rememberSaveable { mutableStateOf(false) }
+    val extra = unmanaged || longCuts          // un écran du menu ⋮, par-dessus les onglets
     var searchFor by remember { mutableStateOf<Item?>(null) }
+    var searchLong by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val uri = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -191,8 +194,8 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             vm.messageShown()
         }
     }
-    BackHandler(enabled = tab != Tab.Overview && !unmanaged) { tabIndex = 0 }
-    BackHandler(enabled = unmanaged) { unmanaged = false }
+    BackHandler(enabled = tab != Tab.Overview && !extra) { tabIndex = 0 }
+    BackHandler(enabled = extra) { unmanaged = false; longCuts = false }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val d = state.data
@@ -203,12 +206,12 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             TopAppBar(
                 scrollBehavior = scroll,
                 navigationIcon = {
-                    if (unmanaged) IconButton(onClick = { unmanaged = false }) {
+                    if (extra) IconButton(onClick = { unmanaged = false; longCuts = false }) {
                         Icon(painterResource(R.drawable.ic_back), contentDescription = "Retour", Modifier.size(22.dp))
                     }
                 },
                 title = {
-                    if (unmanaged) Text("Non suivis", fontWeight = FontWeight.SemiBold) else
+                    if (extra) Text(if (longCuts) "Versions longues" else "Non suivis", fontWeight = FontWeight.SemiBold) else
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
@@ -240,11 +243,18 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Icon(painterResource(R.drawable.ic_more), contentDescription = "Plus", Modifier.size(22.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            d?.long?.let { l ->
+                                DropdownMenuItem(
+                                    text = { Text("Versions longues" + if (l.items.isNotEmpty()) " (${l.items.size})" else "") },
+                                    leadingIcon = { Ico(R.drawable.ic_film) },
+                                    onClick = { menu = false; unmanaged = false; longCuts = true },
+                                )
+                            }
                             val n = d?.unmanaged?.items?.count { !it.hidden && !it.isDup } ?: 0
                             DropdownMenuItem(
                                 text = { Text("Dossiers non suivis" + if (n > 0) " ($n)" else "") },
                                 leadingIcon = { Ico(R.drawable.ic_folder) },
-                                onClick = { menu = false; unmanaged = true },
+                                onClick = { menu = false; longCuts = false; unmanaged = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("Ouvrir la page web") },
@@ -269,8 +279,8 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             NavigationBar {
                 Tab.entries.forEachIndexed { i, t ->
                     NavigationBarItem(
-                        selected = tab == t && !unmanaged,
-                        onClick = { tabIndex = i; unmanaged = false },
+                        selected = tab == t && !extra,
+                        onClick = { tabIndex = i; unmanaged = false; longCuts = false },
                         label = { Text(t.label) },
                         icon = {
                             val n = when (t) {
@@ -290,17 +300,18 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             if (d == null) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(
-                LocalServer provides state.server, LocalSearch provides { searchFor = it },
+                LocalServer provides state.server, LocalSearch provides { searchLong = false; searchFor = it },
                 LocalRequeue provides vm::requeue,
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    if (tab != Tab.Overview || unmanaged) FilterBar(filter) { query = it.query; kind = it.kind }
+                    if (tab != Tab.Overview || extra) FilterBar(filter) { query = it.query; kind = it.kind }
                     PullToRefreshBox(
                         isRefreshing = pulling && state.loading,
                         onRefresh = { pulling = true; vm.load(true) },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (unmanaged) UnmanagedScreen(d, filter, vm) else when (tab) {
+                        if (longCuts) LongCutsScreen(d, filter, now, vm) { searchLong = true; searchFor = it }
+                        else if (unmanaged) UnmanagedScreen(d, filter, vm) else when (tab) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
                                 onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSubtitles = vm::setSubtitles,
@@ -313,7 +324,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                         }
                     }
                 }
-                searchFor?.let { SearchDialog(it, vm, d.settings.subtitles) { searchFor = null } }
+                searchFor?.let { SearchDialog(it, vm, d.settings.subtitles, searchLong) { searchFor = null } }
             }
         }
     }
