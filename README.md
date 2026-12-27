@@ -204,8 +204,8 @@ seuls les conteneurs du même réseau docker l'utilisent.
 
 ## Application Android
 
-Une application native (Kotlin, Jetpack Compose, Material You : les couleurs
-suivent le fond d'écran sur Android 12+), avec ce que montre la page :
+Une application native (Kotlin, Jetpack Compose), avec le décor et les
+couleurs de la page (la montgolfière et ses sacs) et ce qu'elle montre :
 aperçu, vérifiés et leur détail release par release, file d'attente, exclus,
 journal, rythme et exclusions, versions longues et dossiers non suivis (menu ⋮). Android 8 minimum.
 

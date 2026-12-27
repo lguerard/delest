@@ -1,0 +1,53 @@
+package fr.guerard.delest
+
+import android.content.Context
+import android.os.Looper
+import android.view.MotionEvent
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class CaptureTest {
+    private fun run(file: String, name: String, scrolls: Int = 0) {
+        val body = javaClass.getResource("/cap/$file.json")!!.readText()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody(body)
+        }
+        server.start()
+        RuntimeEnvironment.getApplication().getSharedPreferences("delest", Context.MODE_PRIVATE)
+            .edit().putString("server", server.url("/").toString().trimEnd('/')).commit()
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        settle(4000)
+        val v = c.get().window.decorView
+        shot(v, name)
+        repeat(scrolls) { i ->
+            val t = android.os.SystemClock.uptimeMillis()
+            fun ev(a: Int, y: Float, dt: Long) = v.dispatchTouchEvent(MotionEvent.obtain(t, t + dt, a, 300f, y, 0))
+            ev(MotionEvent.ACTION_DOWN, 1400f, 0)
+            for (k in 1..20) { ev(MotionEvent.ACTION_MOVE, 1400f - 60f * k, 30L * k); org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(30)) }
+            ev(MotionEvent.ACTION_MOVE, 200f, 900); ev(MotionEvent.ACTION_UP, 200f, 1000)
+            settle(900)
+            shot(v, "$name-${i + 1}")
+        }
+        c.pause().stop().destroy()
+        server.shutdown()
+    }
+
+    @Test fun plein() = run("plein", "plein", 3)
+    @Test fun haut() = run("haut", "haut")
+    @Test fun vide() = run("vide", "vide")
+    @Test @Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi") fun petit() = run("plein", "petit")
+    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-mdpi") fun tablette() = run("plein", "tablette")
+}

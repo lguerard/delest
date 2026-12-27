@@ -160,6 +160,8 @@ fun RequeueDialog(item: Item, onClose: () -> Unit, onDone: () -> Unit = {}) {
 
 private val SEARCHABLE = Regex("movie:\\d+|season:\\d+:\\d+")
 
+fun Item.searchable(): Boolean = SEARCHABLE.matches(key)
+
 /** « rechercher » : list a title's releases and pick one (films and seasons only). */
 @Composable
 fun SearchButton(item: Item) {

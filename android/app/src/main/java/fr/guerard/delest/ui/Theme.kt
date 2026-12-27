@@ -1,60 +1,70 @@
 package fr.guerard.delest.ui
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import fr.guerard.delest.R
 
-// Material You: the wallpaper's colours on Android 12+, the page's teal before.
+// The page's colours and fonts (delest/ui.html): night teal, cream actions.
 
-private val Light = lightColorScheme(
-    primary = Color(0xFF006A60), onPrimary = Color.White,
-    primaryContainer = Color(0xFF9EF2E4), onPrimaryContainer = Color(0xFF00201C),
-    secondary = Color(0xFF4A635F), secondaryContainer = Color(0xFFCCE8E2), onSecondaryContainer = Color(0xFF05201C),
-    tertiary = Color(0xFF456179), tertiaryContainer = Color(0xFFCCE5FF), onTertiaryContainer = Color(0xFF001E31),
-    background = Color(0xFFF4FBF8), surface = Color(0xFFF4FBF8),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFEEF5F2),
-    surfaceContainer = Color(0xFFE9EFEC), surfaceContainerHigh = Color(0xFFE3EAE7),
-    surfaceContainerHighest = Color(0xFFDDE4E1),
+private val Ink = Color(0xFFF1FBF8)
+private val CreamInk = Color(0xFF0B2F36)
+
+private val Colors = darkColorScheme(
+    primary = Color(0xFFFFE9C9), onPrimary = CreamInk,
+    primaryContainer = Color(0xFF1D4F58), onPrimaryContainer = Ink,
+    inversePrimary = Color(0xFF17616B),
+    secondary = Color(0xFFB9DCD8), onSecondary = CreamInk,
+    secondaryContainer = Color(0xFF2A555D), onSecondaryContainer = Ink,
+    tertiary = Color(0xFFC9C2FF), onTertiary = Color(0xFF1F1A4A),
+    tertiaryContainer = Color(0xFF38406B), onTertiaryContainer = Color(0xFFE6E2FF),
+    error = Color(0xFFFFA99B), onError = Color(0xFF4A0F06),
+    background = Color(0xFF062A33), onBackground = Ink, surface = Color(0xFF062A33), onSurface = Ink,
+    surfaceVariant = Color(0xFF214A53), onSurfaceVariant = Color(0xFFB9DCD8),
+    outline = Color(0xFF7FA5A6), outlineVariant = Color(0xFF2B535C),
+    surfaceContainerLowest = Color(0xFF04202B), surfaceContainerLow = Color(0xFF153F49),
+    surfaceContainer = Color(0xFF0F3741), surfaceContainerHigh = Color(0xFF214B54),
+    surfaceContainerHighest = Color(0xFF2E5861),
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFF82D5C8), onPrimary = Color(0xFF003731),
-    primaryContainer = Color(0xFF005048), onPrimaryContainer = Color(0xFF9EF2E4),
-    secondary = Color(0xFFB1CCC6), secondaryContainer = Color(0xFF334B47), onSecondaryContainer = Color(0xFFCCE8E2),
-    tertiary = Color(0xFFADCAE5), tertiaryContainer = Color(0xFF2D4960), onTertiaryContainer = Color(0xFFCCE5FF),
-    background = Color(0xFF0E1513), surface = Color(0xFF0E1513),
-    surfaceContainerLowest = Color(0xFF090F0E), surfaceContainerLow = Color(0xFF171D1C),
-    surfaceContainer = Color(0xFF1B2120), surfaceContainerHigh = Color(0xFF252B2A),
-    surfaceContainerHighest = Color(0xFF303635),
-)
-
-/** Meaning colours (ok / to watch / wrong / information), the same in every palette. */
+/** Meaning colours (ok / to watch / wrong / information). */
 data class StatusColors(val ok: Color, val warn: Color, val bad: Color, val info: Color)
 
-private val LightStatus = StatusColors(Color(0xFF1B8A4B), Color(0xFFB26A00), Color(0xFFC62828), Color(0xFF1E6FB8))
-private val DarkStatus = StatusColors(Color(0xFF6DD58C), Color(0xFFFFB95C), Color(0xFFFF8A80), Color(0xFF8CC4FF))
+private val Status = StatusColors(Color(0xFF8FE8C4), Color(0xFFFFD07F), Color(0xFFFFA99B), Color(0xFFC9C2FF))
 
-val LocalStatus = staticCompositionLocalOf { LightStatus }
+val LocalStatus = staticCompositionLocalOf { Status }
+
+private val Sofia = FontFamily(
+    Font(R.font.sofia_sans_400, FontWeight.Normal),
+    Font(R.font.sofia_sans_600, FontWeight.SemiBold),
+    Font(R.font.sofia_sans_700, FontWeight.Bold),
+)
+
+/** The big numbers and titles. */
+val Condensed = FontFamily(Font(R.font.sofia_sans_extra_condensed_800, FontWeight.ExtraBold))
+
+private val Type = Typography().run {
+    fun TextStyle.sofia() = copy(fontFamily = Sofia)
+    copy(
+        displayLarge.sofia(), displayMedium.sofia(), displaySmall.sofia(),
+        headlineLarge.sofia(), headlineMedium.sofia(), headlineSmall.sofia(),
+        titleLarge.sofia(), titleMedium.sofia(), titleSmall.sofia(),
+        bodyLarge.sofia(), bodyMedium.sofia(), bodySmall.sofia(),
+        labelLarge.sofia(), labelMedium.sofia(), labelSmall.sofia(),
+    )
+}
 
 @Composable
 fun DelestTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> Dark
-        else -> Light
-    }
-    CompositionLocalProvider(LocalStatus provides if (dark) DarkStatus else LightStatus) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalStatus provides Status) {
+        MaterialTheme(colorScheme = Colors, typography = Type, content = content)
     }
 }
