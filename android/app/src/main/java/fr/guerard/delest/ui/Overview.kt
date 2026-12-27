@@ -17,19 +17,25 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,20 +56,26 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import fr.guerard.delest.Guard
 import fr.guerard.delest.Item
 import fr.guerard.delest.Overview
 import fr.guerard.delest.R
-import fr.guerard.delest.subsLabel
 import fr.guerard.delest.Settings
 import fr.guerard.delest.ago
 import fr.guerard.delest.bytes
 import fr.guerard.delest.every
 import fr.guerard.delest.num
 import fr.guerard.delest.pct
+import fr.guerard.delest.subsLabel
+import java.util.Locale
 
 /** The page's state, as in the app bar: text and colour. */
 @Composable
@@ -81,17 +93,22 @@ fun stateOf(d: Overview): Pair<String, Color> {
 
 @Composable
 fun OverviewTab(
-    d: Overview, now: Double, loadError: String?,
-    onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit,
+    d: Overview, now: Double, loadError: String?, top: Dp,
+    onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit, onSeeQueue: () -> Unit,
     onSubtitles: (String?) -> Unit, onRatio: (Int?) -> Unit, onMaxPending: (Int?) -> Unit,
 ) {
     val st = d.status
     val s = d.settings
     val status = LocalStatus.current
+    // As on the page: first those put back by hand, then the heaviest per minute.
+    val todo = remember(d) { d.queue.sortedWith(compareByDescending<Item> { it.soon }.thenByDescending { it.weight }) }
+    val progress = d.rows.count { it.status == "checked" }.let { it.toFloat() / maxOf(1, it + todo.size) }
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        modifier = Modifier.background(lightAt(progress).page),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "scene") { Hero(d, todo, progress, top) }
         // Bannières : alertes, *arr injoignables, seedbox sans garde-fou, file pleine.
         if (loadError != null) item { Banner("Chargement impossible : $loadError", status.bad) }
         st.alerts.forEach { (app, title) ->
@@ -112,9 +129,26 @@ fun OverviewTab(
             )
         }
 
-        item { Rules(s) }
+        item(key = "next") { NextCard(todo, d, now, onSeeQueue) }
+        if (d.pending.isNotEmpty()) {
+            item(key = "pending:h") { SectionTitle("Remplacements en cours", R.drawable.ic_hourglass) }
+            items(d.pending.size) { i -> PendingCard(d.pending[i], d, now) }
+        }
+
+        val recent = d.checked.take(3)
+        if (recent.isNotEmpty()) {
+            item(key = "recent:h") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionTitle("Dernières vérifications", R.drawable.ic_inbox) }
+                    TextButton(onClick = onSeeChecked) { Text("Tout voir") }
+                }
+            }
+            items(recent, key = { "r:" + it.key }) { CheckedCard(it, d, now, onExclude) }
+        }
         item { SavedCard(d, now) }
 
+        item(key = "rules:h") { SectionTitle("Réglages", R.drawable.ic_pulse) }
+        item { Rules(s) }
         // Cartes deux par deux.
         val cards = buildList<@Composable (Modifier) -> Unit> {
             add { m -> NextCheckCard(d, now, m) }
@@ -139,21 +173,95 @@ fun OverviewTab(
                 }
             }
         }
+    }
+}
 
-        if (d.pending.isNotEmpty()) {
-            item(key = "pending:h") { SectionTitle("Remplacements en cours", R.drawable.ic_hourglass) }
-            items(d.pending.size) { i -> PendingCard(d.pending[i], d, now) }
+/** What was lightened for good: replaced, not a longer cut picked by hand. */
+private fun lightened(d: Overview): List<Item> =
+    d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null && it.long.isEmpty() }
+        .sortedBy { it.at ?: 0.0 }
+
+/** The scene, edge to edge up to the status bar, with the space saved so far. */
+@Composable
+private fun Hero(d: Overview, todo: List<Item>, progress: Float, top: Dp) {
+    val imp = remember(d) { lightened(d) }
+    val saved = imp.sumOf { it.before!! - it.after!! }
+    val narrow = LocalConfiguration.current.screenWidthDp < 380
+    Box(Modifier.bleed(16.dp, overlap = 40.dp).height(464.dp + top)) {
+        BalloonScene(d.pending + todo, progress, { d.titles[it]?.result == "imported" }, Modifier.fillMaxSize())
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = top), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (saved > 0) Text(
+                if (saved >= TB) String.format(Locale.FRANCE, "%.2f To", saved / TB) else bytes(saved).replace(Regex(",\\d"), ""),
+                fontFamily = Condensed, fontWeight = FontWeight.ExtraBold, fontSize = if (narrow) 78.sp else 95.sp, lineHeight = if (narrow) 72.sp else 88.sp,
+                letterSpacing = (-0.02).em, maxLines = 1,
+            )
+            Column(Modifier.padding(top = if (narrow) 8.dp else 16.dp)) {
+                Text(
+                    if (saved > 0) "gagnés" else "Prêt à alléger", style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (saved > 0) "${imp.size} titre${if (imp.size > 1) "s allégés" else " allégé"}" else "Rien n'a encore été remplacé.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
+    }
+}
 
-        val recent = d.checked.take(3)
-        if (recent.isNotEmpty()) {
-            item(key = "recent:h") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SectionTitle("Dernières vérifications", R.drawable.ic_inbox) }
-                    TextButton(onClick = onSeeChecked) { Text("Tout voir") }
+private const val TB = 1024.0 * 1024 * 1024 * 1024
+
+/** The next titles, each with its poster; the main action searches the first one. */
+@Composable
+private fun NextCard(todo: List<Item>, d: Overview, now: Double, onSeeQueue: () -> Unit) {
+    val search = LocalSearch.current
+    val st = d.status
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val pace = when {
+        !d.settings.enabled -> "vérifications arrêtées"
+        st.running -> "vérification en cours"
+        st.full -> "en attente d'une place"
+        st.nextTick == null || st.nextTick <= now + 60 -> "vérification imminente"
+        else -> "prochaine vérification " + ago(st.nextTick, now)
+    }
+    Card(
+        shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("À alléger", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = onSeeQueue) { Text("Tout voir") }
+            }
+            Text(
+                if (todo.isEmpty()) "Tout a été vérifié." else "${todo.size} titre${if (todo.size > 1) "s" else ""} à vérifier, $pace.",
+                style = MaterialTheme.typography.bodyLarge, color = muted,
+            )
+            todo.take(5).forEachIndexed { i, item ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    Modifier.heightIn(min = 64.dp).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Poster(item, small = true)
+                    Column(Modifier.weight(1f)) {
+                        TitleText(item)
+                        Text(
+                            bytes(item.size) + if (item.soon) " · en tête, remis à la main" else "",
+                            style = MaterialTheme.typography.bodyMedium, color = muted,
+                        )
+                    }
+                    if (item.searchable()) FilledTonalIconButton(onClick = { search(item) }, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_search), "Chercher plus léger : ${item.label}", Modifier.size(20.dp))
+                    }
                 }
             }
-            items(recent, key = { "r:" + it.key }) { CheckedCard(it, d, now, onExclude) }
+            todo.firstOrNull { it.searchable() }?.let { first ->
+                Button(onClick = { search(first) }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(56.dp)) {
+                    Text("Alléger ${first.label}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }
@@ -227,8 +335,7 @@ fun StatCard(
 /** Space saved, replacement after replacement, with its curve. */
 @Composable
 private fun SavedCard(d: Overview, now: Double) {
-    val imp = d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null && it.long.isEmpty() }
-        .sortedBy { it.at ?: 0.0 }
+    val imp = remember(d) { lightened(d) }
     val saved = imp.sumOf { it.before!! - it.after!! }
     val avg = if (imp.isEmpty()) 0.0 else 1 - imp.sumOf { it.after!! } / imp.sumOf { it.before!! }
     val pts = mutableListOf<Pair<Double, Double>>()

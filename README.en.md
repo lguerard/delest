@@ -139,6 +139,10 @@ with its usual rules. It can also retry the releases already rejected for
 their languages (after relaxing the subtitles required, say), checked again
 on import.
 
+**A title's sheet**: its poster or name opens the version on the server, read
+from Radarr/Sonarr: quality, size, video (codec, HDR), every audio track,
+subtitles, cut, group, file; for a season, what differs between episodes.
+
 **Search by hand**: a title's "rechercher" button (checked titles, queue) asks
 the indexers and lists the releases that keep what the current file has
 (season pack, same resolution or better, same content, same version), each

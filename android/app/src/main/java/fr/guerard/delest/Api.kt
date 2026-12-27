@@ -72,6 +72,11 @@ class Api(private val base: String) {
         SearchState.parse(call("GET", "/api/search?key=" + URLEncoder.encode(key, "UTF-8"), null))
     }
 
+    /** The version of a title on the server (quality, tracks...), read from Radarr/Sonarr. */
+    suspend fun details(key: String): Details = withContext(Dispatchers.IO) {
+        Details.parse(call("GET", "/api/details?key=" + URLEncoder.encode(key, "UTF-8"), null))
+    }
+
     /** Puts a title first in line; returns its label and how many rejected releases were forgotten. */
     suspend fun requeue(key: String, retryRejected: Boolean): Pair<String, Int> = withContext(Dispatchers.IO) {
         val r = JSONObject(call("POST", "/api/requeue", JSONObject().put("key", key).put("retry_rejected", retryRejected)))

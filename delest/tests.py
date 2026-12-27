@@ -1358,6 +1358,11 @@ def selftest() -> None:
                 raise AssertionError("recherche sans fin")
             assert call("/api/search?key=movie:1") == (200, {"key": "movie:1", "state": "none"})
             assert call("/api/search?key=x")[0] == 400
+            code, got = call("/api/details?key=movie:1")
+            assert code == 200 and got["label"] == "Lourd (2020)" and got["app"] == "Radarr"
+            assert got["facts"][0] and got["episodes"] == []
+            assert call("/api/details?key=movie:2:1")[0] == 400
+            assert "configuré" in call("/api/details?key=season:1:1")[1]["error"]    # pas de Sonarr ici
             assert call("/api/grab", {"key": "movie:1", "guid": "leger"})[0] == 400   # pas cherché
             code, got = call("/api/search", {"key": "movie:1"})
             assert code == 200 and got["state"] in ("running", "done")
@@ -1511,7 +1516,80 @@ def selftest() -> None:
             state._slim_ui_cache.clear()
 
     _test_long_cuts(rel, film, full, same, G)
+    _test_details(G)
     print("selftest OK")
+
+
+def _test_details(G) -> None:
+    """La fiche d'un titre : version présente, pistes, épisodes qui diffèrent."""
+    from . import details as dt
+
+    def facts(rows):
+        return {r["label"]: r["values"] for r in rows}
+    # Radarr récent : une ligne par piste
+    f = {"size": 78.4 * G, "relativePath": "Film (2020)/Film.2020.MULTi.2160p.mkv", "releaseGroup": "GRP",
+         "edition": "Director's Cut", "dateAdded": "2026-03-04T10:00:00Z",
+         "quality": {"quality": {"name": "Remux-2160p", "resolution": 2160}},
+         "customFormats": [{"name": "HDR"}, {"name": "VF"}],
+         "mediaInfo": {"videoCodec": "HEVC", "videoBitDepth": 10, "videoDynamicRangeType": "DV HDR10Plus",
+                       "resolution": "3840x1600", "videoFps": 23.976,
+                       "audioStreams": [{"language": "fre", "codec": "TrueHD Atmos", "channels": 7.1, "title": "VFF"},
+                                        {"language": "eng", "codec": "EAC3", "channels": 5.1}, {"language": "und"}],
+                       "subtitleStreams": [{"language": "fre", "forced": True}, {"language": "fre"},
+                                           {"language": "eng", "hearingImpaired": True}, {"language": "fre"}]}}
+    got = facts(dt.movie_facts(f))
+    assert got["Qualité"] == ["Remux-2160p"] and got["Taille"] == ["78,4 Go"] and got["Ajouté le"] == ["04/03/2026"]
+    assert got["Vidéo"] == ["HEVC 10 bits · Dolby Vision, HDR10+ · 3840x1600 · 23,976\u00a0i/s"], got["Vidéo"]
+    assert got["Audio"] == ["Français · TrueHD Atmos 7.1 · VFF", "Anglais · EAC3 5.1", "Langue non précisée"], got["Audio"]
+    assert got["Sous-titres"] == ["Français (forcés), Français, Anglais (malentendants)"]
+    assert got["Fichier"] == ["Film.2020.MULTi.2160p.mkv"] and got["Version"] == ["Director's Cut"]
+    # plus ancien : les langues, et le format de la piste principale
+    old = {"audioLanguages": "fre/eng/fre", "audioCodec": "DTS-HD MA", "audioChannels": 5.1, "subtitles": "fre/eng"}
+    assert dt.audio_tracks(old) == ["Français", "Anglais", "Piste principale : DTS-HD MA 5.1"]
+    assert dt.audio_tracks({**old, "audioLanguages": "jpn"}) == ["Japonais · DTS-HD MA 5.1"]
+    assert dt.subtitle_tracks(old) == ["Français", "Anglais"]
+    # pas encore analysé : dit, pas inventé
+    assert facts(dt.movie_facts({"size": G}))["Audio"] == ["pas encore analysé"]
+    assert facts(dt.movie_facts({"mediaInfo": {"videoCodec": "x264"}}))["Sous-titres"] == ["aucun intégré"]
+
+    def ep(n, langs, q="WEBDL-1080p", season=1):
+        return {"seasonNumber": season, "size": 2 * G, "relativePath": f"Saison 1/Série.S01E{n:02d}.mkv",
+                "quality": {"quality": {"name": q}}, "mediaInfo": {"audioLanguages": langs, "videoCodec": "h265"}}
+    eps = [ep(1, "fre/eng"), ep(2, "fre/eng"), ep(3, "eng", "HDTV-720p")]
+    got = facts(dt.season_facts(eps))
+    assert got["Qualité"] == ["WEBDL-1080p (2 sur 3)", "HDTV-720p (1 sur 3)"] and got["Vidéo"] == ["h265"]
+    assert got["Audio"] == ["Anglais, Français (2 sur 3)"] and got["Taille"] == ["6,0 Go, 2,0 Go par épisode"], got
+    assert dt.episode_row(eps[2])["label"] == "E03" and "audio anglais" in dt.episode_row(eps[2])["text"]
+    assert dt.episode_row({"relativePath": "X.S02E01E02.mkv"})["label"] == "E01-E02"
+
+    saved = common.RADARR, common.SONARR, common.arr_api
+
+    def arr(target, method, path, **kw):
+        assert method == "get"
+        if path == "/api/v3/series/3":
+            return {"id": 3, "title": "Série", "titleSlug": "serie", "genres": ["Drame"], "overview": "Résumé",
+                    "images": [{"coverType": "poster", "remoteUrl": "https://x/p.jpg"}]}
+        if path == "/api/v3/episodefile":
+            return [eps[1], eps[0], ep(1, "fre", season=2)]
+        if path == "/api/v3/movie/9":
+            exc = RuntimeError("404")
+            exc.response = type("R", (), {"status_code": 404})()
+            raise exc
+        return None
+    try:
+        common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "http://s", "k"), arr
+        got = dt.details("season:3:1")
+        assert [e["label"] for e in got["episodes"]] == ["E01", "E02"] and got["label"] == "Série S01"
+        assert got["poster"] == "https://x/p.jpg" and got["slug"] == "serie" and got["app"] == "Sonarr"
+        assert dt.details("season:3:4")["facts"] == []            # saison sans fichier
+        for bad in ("movie:9", "x", None):
+            try:
+                dt.details(bad)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
+    finally:
+        common.RADARR, common.SONARR, common.arr_api = saved
 
 
 def _test_long_cuts(rel, film, full, same, G) -> None:

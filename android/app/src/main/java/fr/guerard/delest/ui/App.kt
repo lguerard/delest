@@ -45,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -167,6 +172,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     val extra = unmanaged || longCuts          // un écran du menu ⋮, par-dessus les onglets
     var searchFor by remember { mutableStateOf<Item?>(null) }
     var searchLong by remember { mutableStateOf(false) }
+    var sheetFor by remember { mutableStateOf<Item?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uri = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -199,6 +205,9 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val d = state.data
+    // The overview's scene goes up behind the top bar, which only fills in once scrolled.
+    val scene = d != null && tab == Tab.Overview && !extra
+    LaunchedEffect(tab, extra) { scroll.state.contentOffset = 0f }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         snackbarHost = { SnackbarHost(snackbar) },
@@ -213,14 +222,10 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 title = {
                     if (extra) Text(if (longCuts) "Versions longues" else "Non suivis", fontWeight = FontWeight.SemiBold) else
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) { Ico(R.drawable.ic_logo, Modifier.size(20.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
-                        Text("Délest", fontWeight = FontWeight.SemiBold)
+                        Text("Délest", fontFamily = Condensed, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
                         if (d != null) {
                             val (text, color) = stateOf(d)
-                            Surface(shape = CircleShape, color = color.copy(alpha = 0.14f)) {
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)) {
                                 Row(
                                     Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -270,8 +275,8 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = if (scene) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.compositeOver(MaterialTheme.colorScheme.surface),
                 ),
             )
         },
@@ -296,25 +301,34 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
+        val top = padding.calculateTopPadding()
+        Box(Modifier.padding(top = if (scene) 0.dp else top, bottom = padding.calculateBottomPadding()).fillMaxSize()) {
             if (d == null) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(
                 LocalServer provides state.server, LocalSearch provides { searchLong = false; searchFor = it },
-                LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon,
+                LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon, LocalDetails provides { sheetFor = it },
             ) {
                 Column(Modifier.fillMaxSize()) {
                     if (tab != Tab.Overview || extra) FilterBar(filter) { query = it.query; kind = it.kind }
+                    val pull = rememberPullToRefreshState()
+                    val refreshing = pulling && state.loading
                     PullToRefreshBox(
-                        isRefreshing = pulling && state.loading,
+                        isRefreshing = refreshing, state = pull,
                         onRefresh = { pulling = true; vm.load(true) },
                         modifier = Modifier.fillMaxSize(),
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = pull, isRefreshing = refreshing,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (scene) top else 0.dp),
+                            )
+                        },
                     ) {
                         if (longCuts) LongCutsScreen(d, filter, now, vm) { searchLong = true; searchFor = it }
                         else if (unmanaged) UnmanagedScreen(d, filter, vm) else when (tab) {
                             Tab.Overview -> OverviewTab(
-                                d, now, state.error, onInterval = vm::setInterval, onExclude = vm::exclude,
-                                onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSubtitles = vm::setSubtitles,
+                                d, now, state.error, top, onInterval = vm::setInterval, onExclude = vm::exclude,
+                                onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSeeQueue = { tabIndex = Tab.Queue.ordinal }, onSubtitles = vm::setSubtitles,
                                 onRatio = vm::setRatio, onMaxPending = vm::setMaxPending,
                             )
                             Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
@@ -323,6 +337,9 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Tab.Journal -> JournalTab(d, filter, now)
                         }
                     }
+                }
+                sheetFor?.let { t ->
+                    DetailsDialog(t, d, vm, now, onSearch = { sheetFor = null; searchLong = false; searchFor = it }) { sheetFor = null }
                 }
                 searchFor?.let { SearchDialog(it, vm, d.settings.subtitles, searchLong) { searchFor = null } }
             }

@@ -49,7 +49,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -57,6 +56,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import fr.guerard.delest.Explain
@@ -73,6 +73,9 @@ val LocalServer = staticCompositionLocalOf<String?> { null }
 
 /** Opens the hand search of a title (App shows the dialog). */
 val LocalSearch = staticCompositionLocalOf<(Item) -> Unit> { {} }
+
+/** Opens a title's sheet (App shows the dialog). */
+val LocalDetails = staticCompositionLocalOf<(Item) -> Unit> { {} }
 
 /** Puts a title back in the queue, first in line (App calls the view model). */
 val LocalRequeue = staticCompositionLocalOf<(Item, Boolean) -> Unit> { { _, _ -> } }
@@ -160,6 +163,8 @@ fun RequeueDialog(item: Item, onClose: () -> Unit, onDone: () -> Unit = {}) {
 
 private val SEARCHABLE = Regex("movie:\\d+|season:\\d+:\\d+")
 
+fun Item.searchable(): Boolean = SEARCHABLE.matches(key)
+
 /** « rechercher » : list a title's releases and pick one (films and seasons only). */
 @Composable
 fun SearchButton(item: Item) {
@@ -233,13 +238,23 @@ fun KindTag(kind: String) {
     }
 }
 
+/** Opens the title's sheet when tapped, like its name. */
 @Composable
 fun Poster(item: Item, small: Boolean = false) {
-    val w = if (small) 36.dp else 56.dp
-    val h = if (small) 54.dp else 84.dp
-    val shape = RoundedCornerShape(if (small) 6.dp else 10.dp)
-    val mod = Modifier.width(w).height(h).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-    val url = item.poster
+    val open = LocalDetails.current
+    PosterImage(
+        item, if (small) 36.dp else 56.dp, if (small) 6.dp else 10.dp,
+        if (item.searchable()) Modifier.clickable(onClickLabel = "Voir la fiche") { open(item) } else Modifier,
+    )
+}
+
+@Composable
+fun PosterImage(item: Item, w: Dp, radius: Dp, onTop: Modifier = Modifier) {
+    val small = w < 50.dp
+    val mod = Modifier.width(w).height(w * 1.5f).clip(RoundedCornerShape(radius))
+        .background(MaterialTheme.colorScheme.surfaceContainerHighest).then(onTop)
+    // TMDB gives the original (several MB): a thumbnail is enough.
+    val url = item.poster?.replace("/t/p/original/", if (w > 100.dp) "/t/p/w342/" else "/t/p/w185/")
     if (url != null && url.startsWith("https://")) {
         AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = mod)
     } else {
@@ -260,13 +275,12 @@ fun arrLink(server: String?, item: Item): String? {
 
 @Composable
 fun TitleText(item: Item, modifier: Modifier = Modifier, maxLines: Int = 2) {
-    val link = arrLink(LocalServer.current, item)
-    val uri = LocalUriHandler.current
+    val open = LocalDetails.current
     Text(
         item.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
         maxLines = maxLines, overflow = TextOverflow.Ellipsis,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = if (link != null) modifier.clickable { runCatching { uri.openUri(link) } } else modifier,
+        modifier = if (item.searchable()) modifier.clickable(onClickLabel = "Voir la fiche") { open(item) } else modifier,
     )
 }
 

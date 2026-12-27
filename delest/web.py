@@ -24,6 +24,7 @@ from . import manual, media
 from .engine import (_slim_check_long_scan, _slim_check_max_pending, _slim_check_minutes,
                      _slim_check_ratio, slim_set_interval, slim_set_long_scan, slim_set_max_pending,
                      slim_set_ratio, slim_set_subtitles, _slim_settings_read, slim_sonarr_v5)
+from .details import details
 from .longcuts import long_hide, long_overview
 from .hooks import guard_feed_snapshot
 from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmanaged_overview
@@ -150,7 +151,7 @@ IMAGES = {f"/img/{f.name}": f.read_bytes()
 
 
 def slim_ui_server(port: int):
-    """Serveur HTTP de Délest : / et /api/slim en lecture, /api/settings pour le
+    """Serveur HTTP de Délest : /, /api/slim et /api/details en lecture, /api/settings pour le
     rythme et les sous-titres exigés, /api/exclude pour exclure ou rétablir un
     film ou une série, /api/search et /api/grab pour chercher un titre à la
     main et prendre l'une de ses releases."""
@@ -194,6 +195,16 @@ def slim_ui_server(port: int):
                     code = 200
                 except ValueError as exc:
                     body, code = {"error": str(exc)}, 400
+                self._send(code, json.dumps(body, ensure_ascii=False).encode(),
+                           "application/json; charset=utf-8")
+            elif path == "/api/details":
+                from urllib.parse import parse_qs
+                try:
+                    body, code = details((parse_qs(query).get("key") or [""])[0]), 200
+                except ValueError as exc:
+                    body, code = {"error": str(exc)}, 400
+                except Exception as exc:
+                    body, code = {"error": str(exc)}, 500
                 self._send(code, json.dumps(body, ensure_ascii=False).encode(),
                            "application/json; charset=utf-8")
             elif path == "/api/slim":
