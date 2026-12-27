@@ -146,6 +146,11 @@ prochain tour de son genre, avec ses règles habituelles. Il peut aussi
 retenter les releases déjà écartées pour leurs langues (après avoir assoupli
 les sous-titres exigés, par exemple), revérifiées à l'import.
 
+**Fiche d'un titre** : son affiche ou son nom ouvre la version présente sur
+le serveur, lue dans Radarr/Sonarr : qualité, taille, vidéo (codec, HDR),
+chaque piste audio, sous-titres, version, groupe, fichier ; pour une saison,
+ce qui change d'un épisode à l'autre (« Français (7 sur 9) »).
+
 **Rechercher à la main** : le bouton « rechercher » d'un titre (vérifiés,
 file d'attente) interroge les indexeurs et liste les releases qui gardent ce
 que l'actuelle a (pack de la saison, même résolution ou mieux, même contenu,
@@ -287,6 +292,7 @@ services:
 | `rules` | quels titres vérifier, quelle release garde le même contenu |
 | `engine` | vérification d'un titre : recherche, grab, alertes, rythme |
 | `longcuts` | versions longues à signaler, leur recherche à part |
+| `details` | fiche d'un titre : la version présente sur le serveur |
 | `manual` | recherche lancée à la main, release choisie |
 | `importer` | imports (hook, file d'attente), reprise d'un ancien état |
 | `hooks` | serveur du hook, état de seedbox-guard reçu |
