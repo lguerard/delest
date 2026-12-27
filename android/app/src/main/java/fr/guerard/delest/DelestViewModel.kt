@@ -117,6 +117,20 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Frees the place of a replacement that will not arrive; the current file stays. */
+    fun abandon(item: Item) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.abandon(item.key)
+                _state.update { it.copy(message = "« ${item.label} » : remplacement abandonné") }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Abandon refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     fun setRatio(pct: Int?) {
         val api = api() ?: return
         viewModelScope.launch {

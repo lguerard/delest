@@ -78,6 +78,12 @@ class Api(private val base: String) {
         r.optString("label") to r.optInt("forgot")
     }
 
+    /** Stops waiting for a title's replacement (its torrent was deleted...). */
+    suspend fun abandon(key: String) = withContext(Dispatchers.IO) {
+        call("POST", "/api/abandon", JSONObject().put("key", key))
+        Unit
+    }
+
     /** Takes a release of that search; returns its title and whether Délest tracks it. */
     suspend fun grab(key: String, guid: String): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val r = JSONObject(call("POST", "/api/grab", JSONObject().put("key", key).put("guid", guid)))

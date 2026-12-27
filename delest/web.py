@@ -30,7 +30,7 @@ from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmana
 
 UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
 POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab", "/api/requeue",
-               "/api/long/hide") + UNMANAGED_ROUTES
+               "/api/abandon", "/api/long/hide") + UNMANAGED_ROUTES
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -234,6 +234,8 @@ def slim_ui_server(port: int):
                 if route == "/api/requeue":
                     return reply(200, manual.requeue(body.get("key"),
                                                      body.get("retry_rejected", False)))
+                if route == "/api/abandon":
+                    return reply(200, manual.abandon(body.get("key")))
                 if route == "/api/grab":
                     return reply(200, manual.grab(body.get("key"), body.get("guid")))
                 if route == "/api/long/hide":

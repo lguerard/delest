@@ -617,7 +617,7 @@ function viewPending() {
     const t = data.titles[p.key] || {};
     const r = { ...t, ...p, kind: p.kind };
     return h("article", { class: "card item" }, poster(r), h("div", { class: "body" },
-      h("div", { class: "head" }, titleEl(r), kindTag(r.kind)),
+      h("div", { class: "head" }, titleEl(r), kindTag(r.kind), h("span", { class: "acts" }, abandonButton(r))),
       h("div", { class: "line" }, pill("pending", "En cours"), h("span", { class: "meta", text: "lancé " + ago(p.since) + " · " + when(p.since) })),
       gauge(p.before, p.after, "Arrive :", isLong(p)),
       p.title ? h("div", { class: "release", text: p.title }) : null,
@@ -1217,6 +1217,15 @@ function requeueButton(r) {
     "aria-label": first ? "en premier" : "revérifier",
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); askRequeue(r); } },
     icon("refresh"), h("span", { class: "lbl", text: first ? "en premier" : "revérifier" }));
+}
+
+// Un remplacement qui n'arrivera pas (torrent supprimé) : libère sa place.
+function abandonButton(r) {
+  return h("button", { class: "act exclude", type: "button", title: "Ne plus attendre ce remplacement", "aria-label": "abandonner",
+    onclick: () => {
+      if (confirm("Ne plus attendre ce remplacement de « " + r.label + " » ? Ton fichier actuel reste. " +
+        "Si le torrent est encore sur la seedbox, il n'est pas supprimé.")) post("api/abandon", { key: r.key }, "Abandon");
+    } }, icon("ban"), h("span", { class: "lbl", text: "abandonner" }));
 }
 
 function excludeButton(r) {

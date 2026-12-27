@@ -77,6 +77,31 @@ val LocalSearch = staticCompositionLocalOf<(Item) -> Unit> { {} }
 /** Puts a title back in the queue, first in line (App calls the view model). */
 val LocalRequeue = staticCompositionLocalOf<(Item, Boolean) -> Unit> { { _, _ -> } }
 
+/** Stops waiting for a replacement (App calls the view model). */
+val LocalAbandon = staticCompositionLocalOf<(Item) -> Unit> { {} }
+
+/** « abandonner » : for a replacement whose torrent was deleted. Asks first. */
+@Composable
+fun AbandonButton(item: Item) {
+    val abandon = LocalAbandon.current
+    var ask by remember { mutableStateOf(false) }
+    IconButton(onClick = { ask = true }) {
+        Icon(painterResource(R.drawable.ic_close), contentDescription = "abandonner", modifier = Modifier.size(20.dp))
+    }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Abandonner ce remplacement ?") },
+        text = {
+            Text(
+                "Délest n'attendra plus « ${item.label} ». Ton fichier actuel reste. " +
+                    "Si le torrent est encore sur la seedbox, il n'est pas supprimé.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { ask = false; abandon(item) }) { Text("Abandonner") } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text("Annuler") } },
+    )
+}
+
 /** Checked or set aside: « revérifier » ; already in the queue: « en premier ». */
 fun Item.requeueable(): Boolean = SEARCHABLE.matches(key) &&
     (status == "checked" || status == "failed" || (status == "candidate" && !soon))
