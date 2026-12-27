@@ -1,6 +1,7 @@
 """Dependency-free self test: ``python -m delest --selftest``."""
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -307,6 +308,15 @@ def selftest() -> None:
                 assert "<title>Délest</title>" in page and "frame-ancestors" in r.headers["Content-Security-Policy"]
             with urllib.request.urlopen(base + "/api/slim?refresh=1") as r:
                 assert json.loads(r.read())["titles"]["movie:1"]["result"] == "imported"
+            # polices servies ici, d'une liste fixe (rien d'autre du dossier)
+            for font in re.findall(r"url\((fonts/[^)]+)\)", page):
+                with urllib.request.urlopen(f"{base}/{font}") as r:
+                    assert r.headers["Content-Type"] == "font/woff2" and r.read(4) == b"wOF2"
+            try:
+                urllib.request.urlopen(base + "/fonts/OFL.txt")
+                raise AssertionError("OFL.txt servi")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
             import gzip as _gz
             req = urllib.request.Request(base + "/", headers={"Accept-Encoding": "gzip"})
             with urllib.request.urlopen(req) as r:
