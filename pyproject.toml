@@ -18,4 +18,4 @@ delest = "delest.cli:run"
 packages = ["delest"]
 
 [tool.setuptools.package-data]
-delest = ["ui.html"]
+delest = ["ui.html", "fonts/*"]

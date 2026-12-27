@@ -135,6 +135,11 @@ d'un redémarrage à l'autre). Réglages : le rythme, la taille maximale, les
 sous-titres exigés, et les titres exclus à la main (un film, ou une série
 entière depuis l'une de ses saisons, rétablissables dans « Exclus »).
 
+En haut, un ballon porte les quatre prochains titres (en Go) : il monte à
+mesure que la vidéothèque est vérifiée, et lâche le sac d'un titre remplacé.
+Le bouton du bas cherche plus léger pour le premier de la file. Les polices
+(Sofia Sans, licence OFL) sont servies par Délest, rien ne vient d'Internet.
+
 **Revérifier** : le bouton « revérifier » d'un titre déjà vérifié (ou « en
 premier » dans la file) le remet en tête de file : Délest le vérifie au
 prochain tour de son genre, avec ses règles habituelles. Il peut aussi
