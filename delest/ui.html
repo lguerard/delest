@@ -61,7 +61,10 @@ svg.i { width: 20px; height: 20px; flex: none; vertical-align: -4px; }
 .count strong { flex: none; font: 800 var(--t5)/88px var(--cond); letter-spacing: -.02em; }
 .count h2 { font: 600 var(--t3)/32px "Sofia Sans", sans-serif; padding-top: 16px; }
 .count p { max-width: 40ch; }
+/* Le ballon bouge sans cesse : son calque évite de redessiner le ciel. */
+.fly { will-change: transform; }
 .world { transition: transform 2s cubic-bezier(.4, 0, .2, 1); }
+#day { opacity: 0; transition: opacity 2s; }
 .bag { transition: transform 1.3s cubic-bezier(.5, 0, .9, .6), opacity .3s 1s; }
 .bag.gone { transform: translateY(520px) rotate(16deg); opacity: 0; }
 .bag.swap { opacity: 0; transition: opacity .4s; }
@@ -106,7 +109,7 @@ body.has-bar main { padding-bottom: 120px; }
 .line-row b { display: block; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .line-row small { display: block; font-size: var(--t0); line-height: 16px; color: var(--muted); margin-top: 4px; }
 .line-row .end { flex: none; font-weight: 600; white-space: nowrap; }
-.sack { width: 32px; height: 32px; flex: none; }
+.sack { width: 32px; height: 32px; flex: none; object-fit: contain; }
 .round { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 24px; cursor: pointer;
   background: var(--fill); box-shadow: inset 0 1px 0 var(--edge); }
 .spark { display: block; width: 100%; height: 48px; color: var(--accent); margin-top: 8px; }
@@ -275,7 +278,7 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
   .seg { flex: 1 1 100%; } .seg button { flex: 1; justify-content: center; }
 }
 @media (min-width: 800px) {
-  .scene { height: 560px; }
+  .scene { height: max(560px, 27vw); }
   .topbar { padding: 24px 32px 16px; } .count { padding: 0 32px; }
   main { padding: 0 32px 32px; }
   .board { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
@@ -293,23 +296,16 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
 <div class="lamps" aria-hidden="true"><i></i><i></i><i></i></div>
 <header class="scene">
   <svg viewBox="0 0 1600 600" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="var(--s1)"/><stop offset=".55" stop-color="var(--s2)"/><stop offset=".95" stop-color="var(--s3)"/></linearGradient>
-<radialGradient id="sun"><stop stop-color="#fff6df"/><stop offset=".14" stop-color="#ffe6b8" stop-opacity=".9"/><stop offset="1" stop-color="var(--s3)" stop-opacity="0"/></radialGradient>
-<linearGradient id="top" x2="0" y2="1"><stop offset=".5" stop-color="var(--s1)" stop-opacity=".9"/><stop offset="1" stop-color="var(--s1)" stop-opacity="0"/></linearGradient>
-<linearGradient id="vol" x2="1"><stop stop-opacity=".34"/><stop offset=".4" stop-opacity="0"/><stop offset=".68" stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-opacity=".12"/></linearGradient>
-<linearGradient id="sk" x2="1"><stop stop-color="#a9875b"/><stop offset=".6" stop-color="#dcbc8b"/><stop offset="1" stop-color="#b8935f"/></linearGradient>
-<linearGradient id="cl" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="var(--s3)" stop-opacity=".25"/></linearGradient>
-<clipPath id="env"><path d="M800 198c-74 0-122 50-122 112 0 56 58 92 92 128h60c34-36 92-72 92-128 0-62-48-112-122-112z"/></clipPath></defs>
-<path fill="url(#sky)" d="M0-100H1600V700H0z"/>
-<circle cx="980" cy="440" r="300" fill="url(#sun)"/>
-<g class="world" id="far"><path fill="var(--s2)" opacity=".75" d="M0 470l120-70 90 44 150-116 130 104 110-60 140 90 120-74 150 84 130-120 140 104 120-64 200 90V900H0z"/></g>
-<g class="world" id="near"><path fill="var(--s1)" opacity=".72" d="M0 520c180-60 330-40 480-8s300 10 460-20 380-46 660 20V1100H0z"/><path fill="var(--s1)" d="M0 566c260-40 420-10 640 0s480-50 960-6V1100H0z"/>
-<g fill="var(--s1)"><path d="M650 566l14-44 14 44zM676 566l11-34 11 34zM930 552l14-46 14 46zM956 552l10-32 10 32zM420 552l14-46 14 46zM1180 544l14-46 14 46zM1210 546l11-34 11 34z"/></g><path fill="none" stroke="var(--s3)" stroke-opacity=".7" stroke-width="5" d="M700 640c40-30 130-34 150-54s-70-20-40-36 130-12 160-26"/></g>
-<g class="world" id="clouds" fill="url(#cl)"><path transform="translate(590 -20) scale(0.7)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(890 -90) scale(0.8)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(330 -60) scale(1)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(1190 -30) scale(1)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(560 -250) scale(1.1)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(860 -300) scale(1.3)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(120 -240) scale(1.3)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(1260 -260) scale(1.4)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(500 -320) scale(1.5)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(760 -280) scale(1.7)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(960 -310) scale(1.6)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(200 -280) scale(1.7)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(1300 -290) scale(1.8)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/><path transform="translate(-60 -320) scale(1.6)" d="M0 0a40 40 0 0 1 60-30 62 62 0 0 1 112-6 46 46 0 0 1 72 36z"/></g>
+<defs><linearGradient id="top" x2="0" y2="1"><stop offset=".3" stop-color="var(--s1)" stop-opacity=".8"/><stop offset="1" stop-color="var(--s1)" stop-opacity="0"/></linearGradient>
+</defs>
+<path fill="var(--s1)" d="M0-100H1600V700H0z"/>
+<image class="world" id="land" href="img/ciel.webp" x="-700" y="-585" width="2300" height="1294"/>
+<path id="day" fill="var(--s3)" d="M0-100H1600V700H0z"/>
 <path fill="url(#top)" d="M0-100H1600V330H0z"/>
-<g class="sway"><g clip-path="url(#env)"><path fill="#f2e6cf" d="M670 190h260v260H670z"/><path fill="#e0633f" d="M678 190h40c-10 90 20 180 58 250h-60zM748 190h34c-8 90 0 180 8 250h-14c-24-80-32-170-28-250zM852 190h-34c8 90 0 180-8 250h14c24-80 32-170 28-250zM922 190h-40c10 90-20 180-58 250h60z"/><path fill="#1f7f80" d="M670 318c80 26 180 26 260 0v26c-80 26-180 26-260 0z"/><path fill="url(#vol)" d="M670 190h260v260H670z"/></g>
-<path d="M772 440h56l-4 10h-48z" fill="#1c4a50"/><path stroke="#f3e3c6" stroke-width="2" d="M778 450l-8 32M822 450l8 32M792 450v30M808 450v30M690 484l82-34M910 484l-82-34"/><path fill="#ffd27a" d="M800 446c9 8 7 16 0 19-7-3-9-11 0-19z"/>
-<path d="M664 482h272v7H664z" fill="#6d4526"/><path d="M764 480h72l-7 44h-58z" fill="#b2703a"/><path d="M766 492h68M768 504h64M770 515h60" stroke="#6d4526" stroke-width="3"/><path d="M762 477h76v8h-76z" fill="#7d4d28"/>
+  </svg>
+  <svg class="fly" viewBox="0 0 1600 600" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+<defs><radialGradient id="flame"><stop stop-color="#ffe9b0"/><stop offset=".35" stop-color="#ffc65c" stop-opacity=".7"/><stop offset="1" stop-color="#ff9d3c" stop-opacity="0"/></radialGradient></defs>
+<g class="sway"><image href="img/ballon.webp" x="665" y="180" width="270" height="330"/><ellipse cx="800" cy="416" rx="16" ry="20" fill="url(#flame)"/>
 <g id="bags"></g></g>
   </svg>
   <div class="topbar">
@@ -873,7 +869,7 @@ const mix = (a, b, f) => "#" + [1, 3, 5].map((i) => {
   const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16);
   return Math.round(x + (y - x) * f).toString(16).padStart(2, "0");
 }).join("");
-const BAG_X = [684, 740, 860, 916], bags = new Array(4).fill(null);
+const BAG_X = [696, 744, 856, 904], bags = new Array(4).fill(null);
 const go = (b) => String(Math.round((b || 0) / 1024 ** 3));
 
 function upcoming() {
@@ -884,7 +880,8 @@ function upcoming() {
 function drawScene(todo, done) {
   const f = done / Math.max(1, done + todo.length), at = Math.min(SKY.length - 1.001, f * (SKY.length - 1)), i = Math.floor(at);
   ["--s1", "--s2", "--s3", "--w"].forEach((k, j) => document.documentElement.style.setProperty(k, mix(SKY[i][j], SKY[i + 1][j], at - i)));
-  for (const [id, d] of [["far", 104], ["near", 280], ["clouds", 760]]) $(id).style.transform = "translateY(" + Math.round(f * d) + "px)";
+  $("land").style.transform = "translateY(" + Math.round(f * 200) + "px)";
+  $("day").style.opacity = f * .22;
   // Un titre pris (en cours) garde son sac jusqu'à l'import.
   const want = [...data.pending, ...todo], keep = new Set(want.slice(0, 12).map((r) => r.key));
   bags.forEach((b, n) => {
@@ -897,17 +894,14 @@ function drawScene(todo, done) {
     const n = bags.indexOf(null);
     if (n < 0) break;
     if (bags.some((b) => b && b.key === r.key)) continue;
-    const el = s("g", { class: "bag" }, s("path", { stroke: "#f3e3c6", "stroke-width": "2", d: "M" + BAG_X[n] + " 486v12" }),
-      s("g", { transform: "translate(" + (BAG_X[n] - 26) + " 494)" },
-        s("path", { fill: "url(#sk)", d: "M20 10C4 20-2 38 4 50c5 7 39 7 44 0 6-12 0-30-16-40z" }),
-        s("path", { fill: "#7d5a30", d: "M18 3h16l-3 9H21z" }), s("text", { x: "26", y: "39", "text-anchor": "middle" }, go(r.size || r.before))));
+    const el = s("g", { class: "bag" }, s("image", { href: "img/sac.webp", x: BAG_X[n] - 21, y: 464, width: 42, height: 62 }),
+      s("text", { x: BAG_X[n], y: 510, "text-anchor": "middle" }, go(r.size || r.before)));
     $("bags").append(el);
     bags[n] = { key: r.key, el: el };
   }
 }
 function sack() {
-  return s("svg", { class: "sack", viewBox: "0 0 48 52", "aria-hidden": "true" },
-    s("path", { fill: "url(#sk)", d: "M18 10c-14 10-18 26-13 36 4 6 34 6 38 0 5-10 1-26-13-36z" }), s("path", { fill: "#7d5a30", d: "M16 4h16l-3 8H19z" }));
+  return h("img", { class: "sack", src: "img/sac.webp", alt: "", width: 32, height: 32 });
 }
 function boxHead(title, sub, view) {
   return h("div", { class: "boxhead" }, h("div", {}, h("h2", { text: title }), sub ? h("p", { text: sub }) : null),

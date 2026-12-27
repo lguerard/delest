@@ -142,9 +142,11 @@ def _settings_saved() -> Dict:
 SLIM_UI_HTML = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
 
 
-# Polices de la page, servies ici : rien ne vient d'Internet.
+# Polices et images de la page, servies ici : rien ne vient d'Internet.
 FONTS = {f"/fonts/{f.name}": f.read_bytes()
          for f in Path(__file__).with_name("fonts").glob("*.woff2")}
+IMAGES = {f"/img/{f.name}": f.read_bytes()
+          for f in Path(__file__).with_name("img").glob("*.webp")}
 
 
 def slim_ui_server(port: int):
@@ -171,7 +173,7 @@ def slim_ui_server(port: int):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; script-src 'unsafe-inline'; "
-                             "style-src 'unsafe-inline'; img-src https: data:; font-src 'self'; "
+                             "style-src 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; "
                              "connect-src 'self'; frame-ancestors 'none'")
             self.end_headers()
             if self.command != "HEAD":
@@ -183,6 +185,8 @@ def slim_ui_server(port: int):
                 self._send(200, SLIM_UI_HTML.encode(), "text/html; charset=utf-8")
             elif path in FONTS:
                 self._send(200, FONTS[path], "font/woff2", cache="max-age=604800")
+            elif path in IMAGES:
+                self._send(200, IMAGES[path], "image/webp", cache="max-age=604800")
             elif path == "/api/search":
                 from urllib.parse import parse_qs
                 try:
