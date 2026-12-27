@@ -909,6 +909,25 @@ def selftest() -> None:
             save_slim_state({**load_slim_state(), "pending": {"ABCD1234": dict(entry)}})
             code, body = hook_post({"hash": "abcd1234", "path": str(t)})
             assert code == 503 and "monté" in body["error"] and slim_pending_hashes() == ["ABCD1234"]
+            # torrent disparu : plus attendu, sauf grab trop récent ou refait depuis
+            from .importer import slim_gone
+            save_slim_state({**load_slim_state(), "pending": {"ABCD1234": {**entry, "since": 5000.7}}})
+            assert not slim_gone({"abcd1234": 5000}, now=5600) and not slim_gone({"abcd1234": 4000}, now=9000)
+            assert not slim_gone({}, now=9000) and slim_pending_hashes() == ["ABCD1234"]
+
+            def sync_post(body):
+                req = urllib.request.Request(f"http://127.0.0.1:{hook.server_address[1]}/hook/sync",
+                                             data=json.dumps(body).encode(), method="POST",
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, None
+            for bad in (["abcd1234"], {"abcd1234": "5000"}, {"abcd1234": True}, {"../x": 5000}):
+                assert sync_post({"gone": bad})[0] == 400
+            assert sync_post({})[1]["pending_since"] == {"ABCD1234": 5000}
+            assert sync_post({"gone": {"abcd1234": 5000}}) == (200, {"pending": [], "pending_since": {}})
             hook.shutdown()
             hook.server_close()
 
@@ -1373,6 +1392,16 @@ def selftest() -> None:
             assert call("/api/requeue", {"key": "movie:3"}, origin="http://evil.example")[0] == 403
             code, got = call("/api/requeue", {"key": "movie:1"})
             assert code == 400 and "attente" in got["error"]                 # en cours de remplacement
+            # abandonné à la main : la place se libère
+            waiting = load_slim_state()["pending"]
+            assert call("/api/abandon", {"key": "movie:1"}, origin="http://evil.example")[0] == 403
+            assert call("/api/abandon", {"key": "movie:3"})[0] == 400 and call("/api/abandon", {"key": 3})[0] == 400
+            assert load_slim_state()["pending"] == waiting
+            code, got = call("/api/abandon", {"key": "movie:1"})
+            assert code == 200 and got["key"] == "movie:1", got
+            assert not any(p["key"] == "movie:1" for p in load_slim_state()["pending"].values())
+            assert load_slim_history()["titles"]["movie:1"]["result"] == "lost"
+            assert call("/api/abandon", {"key": "movie:1"})[0] == 400
             code, got = call("/api/requeue", {"key": "movie:4"})
             assert code == 400 and "non surveillé" in got["error"]           # ne serait pas vérifié
             assert call("/api/requeue", {"key": "movie:3", "retry_rejected": "oui"})[0] == 400

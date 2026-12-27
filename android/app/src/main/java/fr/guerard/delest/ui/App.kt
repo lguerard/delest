@@ -301,7 +301,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(
                 LocalServer provides state.server, LocalSearch provides { searchLong = false; searchFor = it },
-                LocalRequeue provides vm::requeue,
+                LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     if (tab != Tab.Overview || extra) FilterBar(filter) { query = it.query; kind = it.kind }

@@ -8,7 +8,8 @@ from typing import Dict, Optional
 
 from . import state
 from .common import env, log
-from .importer import SlimUnverifiable, slim_import_result, slim_pending_hashes, slim_pending_since
+from .importer import (SlimUnverifiable, slim_gone, slim_import_result, slim_pending_hashes,
+                       slim_pending_since)
 
 
 # ---------------------------------------------------------------------------
@@ -78,8 +79,19 @@ def _pending_reply() -> Dict:
     return {"pending": slim_pending_hashes(), "pending_since": slim_pending_since()}
 
 
+def _gone(value) -> Dict[str, int]:
+    """Torrents disparus d'après le rapatrieur : hash -> heure du grab."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+            _HOOK_HASH.match(h) and isinstance(at, int) and not isinstance(at, bool)
+            for h, at in value.items()):
+        raise ValueError("gone : {hash: heure du grab} attendu")
+    return value
+
+
 def hook_server(port: int):
-    """``POST /hook/sync`` ``{"seedbox_guard": {...}}`` -> ``{"pending": [...]}`` ;
+    """``POST /hook/sync`` ``{"seedbox_guard": {...}, "gone": {hash: grab}}`` -> ``{"pending": [...]}`` ;
     ``POST /hook/import`` ``{"hash", "path"}`` -> ``{"imported": bool, "pending": [...]}``."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -114,6 +126,7 @@ def hook_server(port: int):
                         raise ValueError("seedbox_guard : objet attendu")
                     if guard is not None:
                         _guard_feed_store(guard, time.time())
+                    slim_gone(_gone(body.get("gone")))
                     return self._reply(200, _pending_reply())
                 hash_, path = body.get("hash"), body.get("path")
                 if not isinstance(hash_, str) or not _HOOK_HASH.match(hash_):

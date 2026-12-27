@@ -28,7 +28,9 @@ old file.
 - At most `DELEST_MAX_PENDING` replacements in flight at once (3 by default,
   also set from the page and the app, 1 to 10); when full, Délest waits for
   one to be imported before checking the next title. A replacement that has
-  not arrived after 7 days is given up.
+  not arrived after 7 days is given up; sooner if the downloader says its
+  torrent is gone (`gone` in `/hook/sync`), or by hand ("abandonner", page and
+  app). The old file stays.
 - **Longer cuts pointed out**: movies that exist in a longer cut, or in
   another cut than the long one already there, are listed on the page, to take
   or not (see below).

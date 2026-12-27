@@ -409,6 +409,48 @@ def slim_pending_since() -> Dict[str, int]:
     return out
 
 
+# Un torrent met parfois quelques minutes à apparaître après le grab.
+SLIM_GONE_GRACE = 15 * 60
+
+
+def slim_forget(match, text: str, now: Optional[float] = None) -> list:
+    """Ne plus attendre les remplacements ``match(hash, entrée)`` : leur place
+    se libère, l'ancien fichier reste. Renvoie les entrées oubliées."""
+    now = time.time() if now is None else now
+    with _SLIM_LOCK:
+        st = load_slim_state()
+        gone = {h: p for h, p in st["pending"].items() if match(h, p)}
+        if not gone:
+            return []
+        for h in gone:
+            del st["pending"][h]
+        save_slim_state(st)
+    for h, p in gone.items():
+        bazarr.forget(h)
+        log(f"slim: {p.get('label')}: '{p.get('title')}' no longer waited for ({text})")
+        slim_record(p.get("key"), {"at": now, "result": "lost", "label": p.get("label")}, text)
+    state._slim_ui_cache.clear()
+    return list(gone.values())
+
+
+def slim_gone(gone: Dict[str, int], now: Optional[float] = None) -> list:
+    """Remplacements dont le rapatrieur dit que le torrent a disparu.
+
+    ``gone`` : hash -> heure du grab, telle que ``slim_pending_since`` l'a
+    donnée : la même release reprise depuis est un autre grab, toujours attendu.
+    """
+    now = time.time() if now is None else now
+    gone = {h.upper(): at for h, at in gone.items()}
+    lost = slim_forget(lambda h, p: h in gone and int(p.get("since") or 0) == gone[h]
+                       and now - (p.get("since") or 0) >= SLIM_GONE_GRACE,
+                       "torrent supprimé avant d'arriver, abandonné ; l'ancien fichier reste", now)
+    for p in lost:
+        notify("slim", "Remplacement abandonné",
+               f"{p.get('label')}\n{p.get('title')}\nSon torrent n'est plus sur la seedbox. "
+               "L'ancien fichier reste.", ("feather",), 2)
+    return lost
+
+
 # Import depuis la file d'attente de l'*arr : un remplacement téléchargé par
 # son client est bloqué (« pas une amélioration ») ; Délest l'importe par son
 # hash. Sans effet quand un hook (flood-sync) s'en charge : la file ne voit

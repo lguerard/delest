@@ -8,6 +8,7 @@ from typing import Dict, Optional, Tuple
 from . import common
 from .common import log
 from .engine import _slim_take, _slim_title_releases, slim_sonarr_v5
+from .importer import slim_forget
 from .longcuts import long_chosen, long_note
 from .rules import (_slim_poster, slim_explain, slim_floors, slim_movie_status,
                     slim_search_rows, slim_season_status)
@@ -170,6 +171,16 @@ def grab(key: str, guid, now: Optional[float] = None) -> Dict:
     _slim_ui_cache.clear()
     return {"key": key, "label": job["label"], "title": release.get("title"),
             "size": release.get("size"), "tracked": bool(took)}
+
+
+def abandon(key: str) -> Dict:
+    """Ne plus attendre le remplacement de ce titre (torrent supprimé...)."""
+    parse_key(key)
+    lost = slim_forget(lambda h, p: p.get("key") == key,
+                       "abandonné à la main ; l'ancien fichier reste")
+    if not lost:
+        raise ValueError("aucun remplacement de ce titre en attente")
+    return {"key": key, "label": lost[0].get("label")}
 
 
 SLIM_SOON_KEEP_DAYS = 30             # en tête mais jamais vérifié (exclu depuis) : oublié

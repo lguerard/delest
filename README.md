@@ -27,7 +27,9 @@ par-dessus l'ancien fichier.
 - Au plus `DELEST_MAX_PENDING` remplacements en cours en parallèle (3 par
   défaut, réglable aussi dans la page et l'appli, de 1 à 10) ; plein, Délest
   attend qu'un remplacement soit importé avant de vérifier le titre suivant.
-  Un remplacement jamais arrivé en 7 jours est abandonné.
+  Un remplacement jamais arrivé en 7 jours est abandonné ; plus tôt si le
+  rapatrieur dit que son torrent a disparu (`gone`, voir plus bas), ou à la
+  main (« abandonner », page et appli). L'ancien fichier reste.
 - **Versions longues signalées** : les films qui existent en version longue,
   ou dans un autre montage que la version longue déjà là, sont listés dans la
   page, à prendre ou non (voir plus bas).
@@ -47,7 +49,7 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
   | Requête | Réponse |
   |---|---|
   | `POST /hook/import` `{"hash": "...", "path": "/downloads/..."}` | `{"imported": true/false, "rejected": true/false, "pending": [hashes], "pending_since": {hash: grab}}` |
-  | `POST /hook/sync` `{"seedbox_guard": {...}}` (facultatif) | `{"pending": [hashes], "pending_since": {hash: grab}}` |
+  | `POST /hook/sync` `{"seedbox_guard": {...}, "gone": {hash: grab}}` (facultatifs) | `{"pending": [hashes], "pending_since": {hash: grab}}` |
 
   `imported: false` : pas un remplacement attendu, l'import normal suit.
   `rejected: true` (avec `imported: true`) : le remplacement perdrait une
@@ -58,6 +60,8 @@ Délest l'importe de force (commande `ManualImport`), de deux façons :
   répond plus. `pending_since` : l'heure (epoch) du grab de chacun ; un
   torrent déjà rapatrié autrefois est à rapatrier de nouveau une fois par
   grab (la même release retentée plus tard est un nouveau grab).
+  `gone` : les remplacements attendus dont le torrent n'existe plus, avec
+  leur `pending_since` ; Délest ne les attend plus.
   `seedbox_guard` : l'état du garde-fou de place de la seedbox,
   affiché dans la page (sans nouvelles depuis 15 min, elle le dit).
 

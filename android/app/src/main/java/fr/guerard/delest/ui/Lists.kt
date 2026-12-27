@@ -142,7 +142,8 @@ fun PendingCard(p: Item, d: Overview, now: Double) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("En cours", LocalStatus.current.warn)
-                    Meta("lancé " + ago(p.since, now) + " · " + whenText(p.since), maxLines = 1)
+                    Meta("lancé " + ago(p.since, now) + " · " + whenText(p.since), Modifier.weight(1f), maxLines = 1)
+                    AbandonButton(p)
                 }
                 if (p.long.isEmpty()) Gauge(p.before, p.after, "Arrive :", d.settings.ratio)
                 else LongSizes(p.before, p.after, "Arrive :")
