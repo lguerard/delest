@@ -9,6 +9,7 @@ import java.io.File
 import java.time.Duration
 
 fun settle(ms: Long = 2500) {
+    org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(40))
     val end = System.nanoTime() + ms * 1_000_000
     while (System.nanoTime() < end) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(160)); Thread.sleep(40) }
 }
