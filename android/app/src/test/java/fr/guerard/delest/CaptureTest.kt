@@ -18,8 +18,8 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
-class CaptureTest {
-    private fun run(file: String, name: String, scrolls: Int = 0) {
+abstract class CaptureTest {
+    protected fun run(file: String, name: String, scrolls: Int = 0) {
         val body = javaClass.getResource("/cap/$file.json")!!.readText()
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
@@ -29,6 +29,7 @@ class CaptureTest {
         RuntimeEnvironment.getApplication().getSharedPreferences("delest", Context.MODE_PRIVATE)
             .edit().putString("server", server.url("/").toString().trimEnd('/')).commit()
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        settle(300); bars(c.get())
         settle(4000)
         val v = c.get().window.decorView
         shot(v, name)
@@ -44,10 +45,29 @@ class CaptureTest {
         c.pause().stop().destroy()
         server.shutdown()
     }
-
-    @Test fun plein() = run("plein", "plein", 3)
-    @Test fun haut() = run("haut", "haut")
-    @Test fun vide() = run("vide", "vide")
-    @Test @Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi") fun petit() = run("plein", "petit")
-    @Test @Config(sdk = [34], qualifiers = "w1280dp-h800dp-mdpi") fun tablette() = run("plein", "tablette")
 }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class CapPleinTest : CaptureTest() { @Test fun plein() = run("plein", "plein", 3) }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class CapHautTest : CaptureTest() { @Test fun haut() = run("haut", "haut") }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class CapVideTest : CaptureTest() { @Test fun vide() = run("vide", "vide") }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi")
+class CapPetitTest : CaptureTest() { @Test fun petit() = run("plein", "petit") }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w1280dp-h800dp-mdpi")
+class CapTabletteTest : CaptureTest() { @Test fun tablette() = run("plein", "tablette") }
