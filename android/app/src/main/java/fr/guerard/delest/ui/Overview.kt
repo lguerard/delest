@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,15 +186,16 @@ private fun lightened(d: Overview): List<Item> =
 private fun Hero(d: Overview, todo: List<Item>, progress: Float, top: Dp) {
     val imp = remember(d) { lightened(d) }
     val saved = imp.sumOf { it.before!! - it.after!! }
+    val narrow = LocalConfiguration.current.screenWidthDp < 380
     Box(Modifier.bleed(16.dp, overlap = 40.dp).height(464.dp + top)) {
         BalloonScene(d.pending + todo, progress, { d.titles[it]?.result == "imported" }, Modifier.fillMaxSize())
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = top), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (saved > 0) Text(
                 if (saved >= TB) String.format(Locale.FRANCE, "%.2f To", saved / TB) else bytes(saved).replace(Regex(",\\d"), ""),
-                fontFamily = Condensed, fontWeight = FontWeight.ExtraBold, fontSize = 95.sp, lineHeight = 88.sp,
+                fontFamily = Condensed, fontWeight = FontWeight.ExtraBold, fontSize = if (narrow) 78.sp else 95.sp, lineHeight = if (narrow) 72.sp else 88.sp,
                 letterSpacing = (-0.02).em, maxLines = 1,
             )
-            Column(Modifier.padding(top = 16.dp)) {
+            Column(Modifier.padding(top = if (narrow) 8.dp else 16.dp)) {
                 Text(
                     if (saved > 0) "gagnés" else "Prêt à alléger", style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,

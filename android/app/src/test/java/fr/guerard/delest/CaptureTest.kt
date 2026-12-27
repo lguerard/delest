@@ -37,8 +37,8 @@ abstract class CaptureTest {
         shot(v, name)
         if (sheet) {
             val t = android.os.SystemClock.uptimeMillis(); val k = c.get().resources.displayMetrics.density
-            v.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 50f * k, 600f * k, 0))
-            v.dispatchTouchEvent(MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, 50f * k, 600f * k, 0))
+            v.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 50f * k, 652f * k, 0))
+            v.dispatchTouchEvent(MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, 50f * k, 652f * k, 0))
             settle(3000)
             shot(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView ?: v, "$name-fiche")
         }
