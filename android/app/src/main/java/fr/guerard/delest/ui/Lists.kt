@@ -290,8 +290,9 @@ private fun ExcludedGroup(name: String, rows: List<Item>, d: Overview, now: Doub
                     }
                     Row(
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Poster(r, small = true)
                         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                             TitleText(r, maxLines = 1)
                             if (detail.isNotEmpty()) Meta(detail, maxLines = 2)

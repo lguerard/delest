@@ -171,6 +171,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     val extra = unmanaged || longCuts          // un écran du menu ⋮, par-dessus les onglets
     var searchFor by remember { mutableStateOf<Item?>(null) }
     var searchLong by remember { mutableStateOf(false) }
+    var sheetFor by remember { mutableStateOf<Item?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uri = LocalUriHandler.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -305,7 +306,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 LoadingOrError(state, onRetry = { vm.load(true) }, onForget = vm::forget)
             } else CompositionLocalProvider(
                 LocalServer provides state.server, LocalSearch provides { searchLong = false; searchFor = it },
-                LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon,
+                LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon, LocalDetails provides { sheetFor = it },
             ) {
                 Column(Modifier.fillMaxSize()) {
                     if (tab != Tab.Overview || extra) FilterBar(filter) { query = it.query; kind = it.kind }
@@ -335,6 +336,9 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Tab.Journal -> JournalTab(d, filter, now)
                         }
                     }
+                }
+                sheetFor?.let { t ->
+                    DetailsDialog(t, d, vm, now, onSearch = { sheetFor = null; searchLong = false; searchFor = it }) { sheetFor = null }
                 }
                 searchFor?.let { SearchDialog(it, vm, d.settings.subtitles, searchLong) { searchFor = null } }
             }

@@ -218,6 +218,13 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         return if (cur.state == "running" || recent) cur else api.searchStart(key)
     }
 
+    suspend fun details(key: String): Details = try {
+        need().details(key)
+    } catch (e: ApiError) {
+        // A server from before the sheet answers "not found".
+        throw if (e.message == "HTTP 404") ApiError("le serveur Délest est trop ancien, mets-le à jour") else e
+    }
+
     suspend fun searchStart(key: String): SearchState = need().searchStart(key)
 
     suspend fun searchGet(key: String): SearchState = need().searchGet(key)

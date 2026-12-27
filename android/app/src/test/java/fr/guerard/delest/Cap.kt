@@ -27,3 +27,6 @@ fun bars(a: android.app.Activity) {
         .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, h(20))).build()
     a.window.decorView.dispatchApplyWindowInsets(i.toWindowInsets())
 }
+/** Sans animation : une vapeur sans fin occuperait l'horloge simulée pendant des minutes. */
+fun still() = android.provider.Settings.Global.putFloat(org.robolectric.RuntimeEnvironment.getApplication().contentResolver,
+    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)

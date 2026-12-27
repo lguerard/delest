@@ -4,7 +4,6 @@ package fr.guerard.delest.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -210,7 +209,7 @@ private fun Hero(d: Overview, todo: List<Item>, progress: Float, top: Dp) {
 
 private const val TB = 1024.0 * 1024 * 1024 * 1024
 
-/** The next titles, each with its bag; the main action searches the first one. */
+/** The next titles, each with its poster; the main action searches the first one. */
 @Composable
 private fun NextCard(todo: List<Item>, d: Overview, now: Double, onSeeQueue: () -> Unit) {
     val search = LocalSearch.current
@@ -242,9 +241,9 @@ private fun NextCard(todo: List<Item>, d: Overview, now: Double, onSeeQueue: () 
                     Modifier.heightIn(min = 64.dp).padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Image(painterResource(R.drawable.img_sac), null, Modifier.size(32.dp))
+                    Poster(item, small = true)
                     Column(Modifier.weight(1f)) {
-                        Text(item.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        TitleText(item)
                         Text(
                             bytes(item.size) + if (item.soon) " · en tête, remis à la main" else "",
                             style = MaterialTheme.typography.bodyMedium, color = muted,

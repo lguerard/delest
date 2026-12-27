@@ -366,3 +366,23 @@ data class SearchState(
         }
     }
 }
+
+/** A title's sheet: what it is, and the file present on the server. */
+data class Details(
+    val app: String, val slug: String?, val poster: String?, val runtime: Int, val genres: List<String>,
+    val overview: String, val facts: List<Pair<String, List<String>>>, val episodes: List<Pair<String, String>>,
+) {
+    companion object {
+        fun parse(text: String): Details {
+            val o = JSONObject(text)
+            fun rows(name: String) = o.arr(name)?.let { a -> List(a.length()) { a.getJSONObject(it) } }.orEmpty()
+            return Details(
+                app = o.str("app") ?: "", slug = o.str("slug"), poster = o.str("poster")?.ifEmpty { null },
+                runtime = (o.dbl("runtime") ?: 0.0).toInt(), genres = o.arr("genres").strings(),
+                overview = o.str("overview") ?: "",
+                facts = rows("facts").map { (it.str("label") ?: "") to it.arr("values").strings() },
+                episodes = rows("episodes").map { (it.str("label") ?: "") to (it.str("text") ?: "") },
+            )
+        }
+    }
+}

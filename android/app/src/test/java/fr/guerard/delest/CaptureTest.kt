@@ -19,20 +19,29 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
 abstract class CaptureTest {
-    protected fun run(file: String, name: String, scrolls: Int = 0) {
+    protected fun run(file: String, name: String, scrolls: Int = 0, sheet: Boolean = false) {
         val body = javaClass.getResource("/cap/$file.json")!!.readText()
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = MockResponse().setBody(body)
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody(
+                if (request.path!!.startsWith("/api/details")) javaClass.getResource("/cap/fiche.json")!!.readText() else body)
         }
         server.start()
         RuntimeEnvironment.getApplication().getSharedPreferences("delest", Context.MODE_PRIVATE)
             .edit().putString("server", server.url("/").toString().trimEnd('/')).commit()
+        still()
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         settle(300); bars(c.get())
         settle(4000)
         val v = c.get().window.decorView
         shot(v, name)
+        if (sheet) {
+            val t = android.os.SystemClock.uptimeMillis(); val k = c.get().resources.displayMetrics.density
+            v.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 50f * k, 600f * k, 0))
+            v.dispatchTouchEvent(MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, 50f * k, 600f * k, 0))
+            settle(3000)
+            shot(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView ?: v, "$name-fiche")
+        }
         repeat(scrolls) { i ->
             val t = android.os.SystemClock.uptimeMillis()
             fun ev(a: Int, y: Float, dt: Long) = v.dispatchTouchEvent(MotionEvent.obtain(t, t + dt, a, 300f, y, 0))
@@ -71,3 +80,8 @@ class CapPetitTest : CaptureTest() { @Test fun petit() = run("plein", "petit") }
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w1280dp-h800dp-mdpi")
 class CapTabletteTest : CaptureTest() { @Test fun tablette() = run("plein", "tablette") }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class CapFicheTest : CaptureTest() { @Test fun fiche() = run("plein", "f", sheet = true) }

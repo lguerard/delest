@@ -109,7 +109,6 @@ body.has-bar main { padding-bottom: 120px; }
 .line-row b { display: block; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 .line-row small { display: block; font-size: var(--t0); line-height: 16px; color: var(--muted); margin-top: 4px; }
 .line-row .end { flex: none; font-weight: 600; white-space: nowrap; }
-.sack { width: 32px; height: 32px; flex: none; object-fit: contain; }
 .round { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 24px; cursor: pointer;
   background: var(--fill); box-shadow: inset 0 1px 0 var(--edge); }
 .spark { display: block; width: 100%; height: 48px; color: var(--accent); margin-top: 8px; }
@@ -156,6 +155,11 @@ body.has-bar main { padding-bottom: 120px; }
 .item { display: flex; gap: 16px; padding: 16px; }
 .poster { width: 56px; height: 84px; border-radius: 8px; object-fit: cover; flex: none; background: var(--fill); display: grid; place-items: center; color: var(--muted); }
 .poster.sm { width: 40px; height: 60px; }
+.poster.xl { width: 120px; height: 180px; border-radius: 16px; }
+.pbtn { flex: none; display: block; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; line-height: 0; }
+.item > .pbtn { align-self: flex-start; }
+.tbtn { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+@media (hover: hover) { .tbtn:hover { text-decoration: underline; } }
 .item .body { flex: 1; }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .title { font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
@@ -225,11 +229,22 @@ details.more[open] > summary svg, details.group[open] > summary svg.chev { trans
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: inset 0 1px 0 var(--edge); }
 .sheet .top { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 8px; }
 .sheet h2 { flex: 1; font: 800 var(--t4)/40px var(--cond); overflow-wrap: anywhere; }
+.sheet .intro { display: flex; gap: 16px; margin: 16px 0; }
+.sheet .intro > div:last-child { flex: 1; min-width: 0; }
+.sheet .intro p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.facts { margin: 0; }
+.facts > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.facts dd div + div { margin-top: 4px; }
+.sheet .acts-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.sheet .acts-row a { text-decoration: none; }
 .sheet .note { color: var(--muted); margin: 8px 0 16px; }
 
 .sect { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 8px; }
 .sect:first-child { margin-top: 0; }
-.sect h3 { font: 600 var(--t2)/24px "Sofia Sans", sans-serif; }
+.sect h3, .sheet h3 { font: 600 var(--t2)/24px "Sofia Sans", sans-serif; }
 .row { display: grid; grid-template-columns: 32px 40px minmax(0, 1fr) 144px 88px auto; gap: 16px; align-items: center; padding: 8px 16px; min-height: 72px; }
 .rows .row + .row { border-top: 1px solid var(--line); }
 .rank { font: 800 var(--t2)/24px var(--cond); color: var(--muted); }
@@ -270,9 +285,13 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
 @media (max-width: 799px) {
   .sheet h2 { font-size: var(--t3); line-height: 32px; padding-top: 8px; }
   .um-search .act { width: 48px; }
-  .row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; }
-  .row .poster { display: none; }
-  .row .wbar { grid-column: 2; grid-row: 2; }
+  .row { grid-template-columns: 24px 40px minmax(0, 1fr) auto; gap: 8px; }
+  .row > * { grid-row: 1; }
+  .row > .pbtn, .row > .poster { grid-column: 2; grid-row: 1 / 3; align-self: start; }
+  .row > .pbtn + div, .row > .poster + div { grid-column: 3; }
+  .row > .size { grid-column: 4; }
+  .row > .wbar { grid-column: 3 / 5; grid-row: 2; }
+  .row > .acts { grid-column: 1 / 5; grid-row: 3; }
   .row .size { grid-column: 3; grid-row: 1; }
   .row .acts { grid-column: 2 / -1; grid-row: 3; }
   .seg { flex: 1 1 100%; } .seg button { flex: 1; justify-content: center; }
@@ -422,16 +441,22 @@ function link(r) {
   const path = r.kind === "movie" ? "/movie/" : "/series/";
   return location.protocol + "//" + location.hostname + ":" + port + path + encodeURIComponent(r.slug);
 }
-function poster(r, small) {
-  const cls = "poster" + (small ? " sm" : "");
+// TMDB donne l'original (plusieurs Mo) : sa vignette suffit.
+const thumb = (url, w) => url.replace("/t/p/original/", "/t/p/w" + w + "/");
+function posterImg(r, size) {
+  const cls = "poster" + (size ? " " + size : "");
   return r.poster && r.poster.startsWith("https://")
-    ? h("img", { class: cls, src: r.poster, alt: "", loading: "lazy", referrerpolicy: "no-referrer" })
-    : h("div", { class: cls }, icon(r.kind === "movie" ? "film" : "tv"));
+    ? h("img", { class: cls, src: thumb(r.poster, size === "xl" ? 342 : 185), alt: "", loading: "lazy", referrerpolicy: "no-referrer" })
+    : h("div", { class: cls }, icon((r.kind || kindOf(r.key)) === "movie" ? "film" : "tv"));
+}
+// L'affiche et le titre ouvrent la fiche ; un dossier non suivi n'en a pas.
+function poster(r, small) {
+  const img = posterImg(r, small ? "sm" : "");
+  return canSearch(r) ? h("button", { class: "pbtn", type: "button", "aria-label": "Fiche : " + r.label, tabindex: "-1", onclick: () => openInfo(r) }, img) : img;
 }
 function titleEl(r) {
-  const url = link(r);
-  return h("div", { class: "title" },
-    url ? h("a", { href: url, target: "_blank", rel: "noopener", text: r.label }) : r.label);
+  return h("div", { class: "title" }, canSearch(r)
+    ? h("button", { class: "tbtn", type: "button", text: r.label, onclick: () => openInfo(r) }) : r.label);
 }
 const RESULT = {
   grabbed: "Remplacement lancé", imported: "Remplacé", nothing: "Rien de plus léger",
@@ -587,7 +612,7 @@ function viewExcluded() {
         h("ul", { class: "glist" }, rs.sort((a, b) => a.label.localeCompare(b.label)).slice(0, 500).map((r) => {
           const detail = r.status === "excluded" ? (r.reason.match(/\(([^)]*)\)$/) || [])[1]
             : r.status === "checked" && r.checked_at ? "revu " + ago(r.checked_at + data.settings.recheck_days * 86400) : "";
-          return h("li", {}, titleEl(r), detail ? h("span", { class: "meta", text: detail }) : null,
+          return h("li", {}, poster(r, true), titleEl(r), detail ? h("span", { class: "meta", text: detail }) : null,
             h("span", { class: "acts" }, requeueButton(r), excludeButton(r)));
         })));
       if (openKeys.has("g:" + g)) d.open = true;
@@ -900,15 +925,18 @@ function drawScene(todo, done) {
     bags[n] = { key: r.key, el: el };
   }
 }
-function sack() {
-  return h("img", { class: "sack", src: "img/sac.webp", alt: "", width: 32, height: 32 });
-}
 function boxHead(title, sub, view) {
   return h("div", { class: "boxhead" }, h("div", {}, h("h2", { text: title }), sub ? h("p", { text: sub }) : null),
     view ? h("button", { class: "linkbtn", type: "button", "aria-label": "Tout voir : " + title, onclick: () => showTab(view) }, "Tout voir") : null);
 }
-function lineRow(first, name, small, end) {
-  return h("div", { class: "line-row" }, first, h("div", { class: "txt" }, h("b", { text: name }), small ? h("small", {}, small) : null), end);
+function lineRow(r, small, end) {
+  return h("div", { class: "line-row" }, poster(r, true), h("div", { class: "txt" }, h("b", {}, titleEl(r)), small ? h("small", {}, small) : null), end);
+}
+// Une ligne d'historique n'a pas toujours l'affiche : celle de la bibliothèque.
+function known(t) {
+  const row = data.rows.find((r) => r.key === t.key) || {}, old = data.titles[t.key] || {};
+  return { ...row, ...t, kind: t.kind || row.kind || kindOf(t.key), label: t.label || old.label || row.label || t.key,
+           poster: t.poster || old.poster || row.poster, slug: t.slug || old.slug || row.slug };
 }
 function showTab(id) {
   tab = id;
@@ -943,24 +971,24 @@ function renderTop() {
   else if (!st.next_tick || st.next_tick <= now + 60) next = "vérification imminente";
   else next = "prochaine vérification " + ago(st.next_tick);
   $("next").replaceChildren(boxHead("À alléger", todo.length + (todo.length > 1 ? " titres à vérifier, " : " titre à vérifier, ") + next + ".", "queue"),
-    ...(todo.length ? todo.slice(0, 5).map((r) => lineRow(sack(), r.label, [size(r.size), r.soon ? " · en tête, remis à la main" : ""],
+    ...(todo.length ? todo.slice(0, 5).map((r) => lineRow(r, [size(r.size), r.soon ? " · en tête, remis à la main" : ""],
       canSearch(r) ? h("button", { class: "round", type: "button", "aria-label": "Chercher plus léger : " + r.label, onclick: () => openSearch(r.key, r.label) }, icon("search")) : null))
       : [empty("check", "Tout a été vérifié.")]));
 
   $("now").hidden = !data.pending.length;
   $("now").replaceChildren(boxHead("En cours", "", "pending"), ...data.pending.slice(0, 4).map((p) =>
-    lineRow(null, p.label || (data.titles[p.key] || {}).label || p.key, ["lancé " + ago(p.since)],
+    lineRow(known(p), ["lancé " + ago(p.since)],
       p.before && p.after ? h("span", { class: "end", text: (p.after > p.before ? "+" : "−") + size(Math.abs(p.before - p.after)) }) : null)));
 
   const longs = (data.long || {}).items || [];
   $("longs").hidden = !longs.length;
   $("longs").replaceChildren(boxHead("Versions longues", "À prendre seulement si tu veux.", "long"), ...longs.slice(0, 3).map((it) =>
-    lineRow(null, it.label, [[...new Set(it.rows.flatMap((r) => r.long || []))].join(", ")],
+    lineRow(known(it), [[...new Set(it.rows.flatMap((r) => r.long || []))].join(", ")],
       h("button", { class: "btn soft", type: "button", onclick: () => openSearch(it.key, it.label, true) }, "Choisir"))));
 
   $("lately").hidden = !imp.length;
   $("lately").replaceChildren(boxHead("Derniers allégés", imp.length ? "−" + pct(avg) + " en moyenne." : "", "checked"), ...(imp.length > 1 ? [sparkline(pts)] : []),
-    ...imp.slice(-3).reverse().map((t) => lineRow(null, t.label, [size(t.before) + " → " + size(t.after)],
+    ...imp.slice(-3).reverse().map((t) => lineRow(known(t), [size(t.before) + " → " + size(t.after)],
       h("span", { class: "end", text: "−" + pct(1 - t.after / t.before) }))));
 
   const focused = (id) => document.activeElement && document.activeElement.id === id;
@@ -1150,6 +1178,45 @@ async function rerunSearch() {
   catch (e) { sheet.st = { state: "error", error: e.message }; }
   renderSheet();
 }
+// La fiche d'un titre : la version présente sur le serveur, lue dans Radarr/Sonarr.
+async function openInfo(r) {
+  const it = known(r), cur = sheet = { key: it.key, label: it.label, info: it };
+  document.body.style.overflow = "hidden";
+  renderSheet();
+  try {
+    const q = await fetch("api/details?key=" + encodeURIComponent(it.key), { cache: "no-store" });
+    const j = await q.json().catch(() => ({}));
+    if (!q.ok) throw new Error(j.error || q.status);
+    cur.d = j;
+  } catch (e) { cur.error = e.message; }
+  if (sheet === cur) renderSheet();
+}
+function renderInfo() {
+  const it = sheet.info, d = sheet.d, url = link({ ...it, slug: (d && d.slug) || it.slug });
+  const time = d && d.runtime ? (d.runtime >= 60 ? Math.floor(d.runtime / 60) + " h " + String(d.runtime % 60).padStart(2, "0") : d.runtime + " min") : "";
+  const row = data.rows.find((r) => r.key === it.key) || {}, old = data.titles[it.key];
+  const where = row.status === "candidate" ? "À vérifier" + (row.rank ? ", " + row.rank + "ᵉ de la file" : "") : row.status === "pending" ? "Remplacement en cours"
+    : row.status === "checked" || row.status === "failed" ? "" : row.reason || "";
+  const last = old && old.at ? (RESULT[old.result] || old.result) + " " + ago(old.at) + (old.reason ? " : " + old.reason : "") : "";
+  const dl = (rows) => h("dl", { class: "facts" }, rows.map(([k, vs]) => h("div", {}, h("dt", { text: k }), h("dd", {}, vs.map((v) => h("div", { text: v }))))));
+  const kids = [h("div", { class: "intro" }, posterImg({ ...it, poster: (d && d.poster) || it.poster }, "xl"), h("div", {},
+    h("div", { class: "meta", text: [it.kind === "movie" ? "Film" : "Saison", time && it.kind !== "movie" ? time + " par épisode" : time, d ? d.genres.join(", ") : ""].filter(Boolean).join(" · ") }),
+    d && d.overview ? h("p", { class: "clamp", text: d.overview }) : null))];
+  if (sheet.error) kids.push(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: "Fiche impossible à lire : " + sheet.error })));
+  else if (!d) kids.push(h("div", { class: "note", text: "Lecture dans " + (it.kind === "movie" ? "Radarr" : "Sonarr") + "…" }));
+  else {
+    kids.push(h("h3", { text: "Sur ton serveur" }));
+    kids.push(d.facts.length ? dl(d.facts.map((f) => [f.label, f.values])) : h("div", { class: "note", text: "Aucun fichier pour l'instant." }));
+    if (d.episodes.length) kids.push(moreBox("i:" + it.key, d.episodes.length + " fichier(s), épisode par épisode",
+      h("dl", { class: "facts" }, d.episodes.map((e) => h("div", {}, h("dt", { text: e.label }), h("dd", { text: e.text, title: e.name }))))));
+  }
+  const delest = [where ? ["État", [where]] : null, last ? ["Dernier essai", [last]] : null].filter(Boolean);
+  if (delest.length) kids.push(h("h3", { style: { marginTop: "24px" }, text: "Dans Délest" }), dl(delest));
+  kids.push(h("div", { class: "acts-row" },
+    d && d.facts.length ? h("button", { class: "btn", type: "button", onclick: () => openSearch(it.key, it.label) }, icon("search"), "Chercher plus léger") : null,
+    url ? h("a", { class: "btn soft", href: url, target: "_blank", rel: "noopener" }, "Ouvrir dans " + (it.kind === "movie" ? "Radarr" : "Sonarr")) : null));
+  return kids;
+}
 function closeSheet() { sheet = null; clearTimeout(sheetTimer); sheetEl.replaceChildren(); document.body.style.overflow = ""; if (data) renderTop(); }
 async function pickRelease(row) {
   if (!sheet || sheet.busy) return;
@@ -1171,8 +1238,9 @@ function renderSheet() {
   clearTimeout(sheetTimer);
   if (data) renderTop();   // la barre du bas s'efface sous la fenêtre
   if (!sheet) return sheetEl.replaceChildren();
-  const st = sheet.st, kids = [];
-  if (st.state === "running") {
+  const st = sheet.st || {}, kids = [];
+  if (sheet.info) kids.push(...renderInfo());
+  else if (st.state === "running") {
     kids.push(h("div", { class: "note", text: "Recherche auprès des indexeurs… (jusqu'à 5 minutes)" }));
     sheetTimer = setTimeout(async () => {
       if (!sheet) return;
@@ -1218,7 +1286,7 @@ function renderSheet() {
         onclick: () => { if (askRequeue(row)) closeSheet(); } }, "remettre en tête de file")));
   }
   sheetEl.replaceChildren(h("div", { class: "sheet-bg", onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
-    h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": "Rechercher " + sheet.label },
+    h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": (sheet.info ? "Fiche : " : "Rechercher ") + sheet.label },
       h("div", { class: "top" }, h("h2", { text: sheet.label || sheet.key }),
         h("button", { class: "btn soft", type: "button", onclick: closeSheet }, "Fermer")),
       kids)));
