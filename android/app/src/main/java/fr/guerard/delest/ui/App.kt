@@ -186,6 +186,15 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
             }
         }
     }
+    // In between, a version number tells whether anything changed.
+    LaunchedEffect(state.server) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(10_000)
+                vm.peek()
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             delay(15_000)
@@ -329,7 +338,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                             Tab.Overview -> OverviewTab(
                                 d, now, state.error, top, onInterval = vm::setInterval, onExclude = vm::exclude,
                                 onSeeChecked = { tabIndex = Tab.Checked.ordinal }, onSeeQueue = { tabIndex = Tab.Queue.ordinal }, onSubtitles = vm::setSubtitles,
-                                onRatio = vm::setRatio, onMaxPending = vm::setMaxPending,
+                                onRatio = vm::setRatio, onMaxPending = vm::setMaxPending, onPause = vm::setPaused, onTick = vm::tickNow,
                             )
                             Tab.Checked -> CheckedTab(d, filter, now, vm::exclude)
                             Tab.Queue -> QueueTab(d, filter, now, vm::exclude)

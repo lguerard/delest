@@ -38,6 +38,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,7 +86,8 @@ fun stateOf(d: Overview): Pair<String, Color> {
     return when {
         !d.settings.enabled -> "Désactivé" to MaterialTheme.colorScheme.onSurfaceVariant
         st.errors.isNotEmpty() -> "Erreur" to s.bad
-        st.paused.isNotEmpty() -> "En pause" to s.warn
+        st.stoppedAt != null -> "En pause" to s.warn
+        st.paused.isNotEmpty() -> "Indexeurs en panne" to s.warn
         st.running -> "Vérification…" to MaterialTheme.colorScheme.primary
         else -> "Actif" to s.ok
     }
@@ -96,6 +98,7 @@ fun OverviewTab(
     d: Overview, now: Double, loadError: String?, top: Dp,
     onInterval: (Double?) -> Unit, onExclude: (Item, Boolean) -> Unit, onSeeChecked: () -> Unit, onSeeQueue: () -> Unit,
     onSubtitles: (String?) -> Unit, onRatio: (Int?) -> Unit, onMaxPending: (Int?) -> Unit,
+    onPause: (Boolean) -> Unit, onTick: () -> Unit,
 ) {
     val st = d.status
     val s = d.settings
@@ -111,6 +114,13 @@ fun OverviewTab(
         item(key = "scene") { Hero(d, todo, progress, top) }
         // Bannières : alertes, *arr injoignables, seedbox sans garde-fou, file pleine.
         if (loadError != null) item { Banner("Chargement impossible : $loadError", status.bad) }
+        if (s.enabled && st.stoppedAt != null) item(key = "stopped") {
+            Banner(
+                "En pause depuis " + ago(st.stoppedAt, now).removePrefix("il y a ") +
+                    " : plus aucune vérification automatique. Les remplacements en cours arrivent quand même.",
+                status.warn, R.drawable.ic_pause,
+            )
+        }
         st.alerts.forEach { (app, title) ->
             item {
                 val since = st.paused[app]?.let { " (depuis " + ago(it, now).removePrefix("il y a ") + ")" } ?: ""
@@ -129,7 +139,7 @@ fun OverviewTab(
             )
         }
 
-        item(key = "next") { NextCard(todo, d, now, onSeeQueue) }
+        item(key = "next") { NextCard(todo, d, now, onSeeQueue, onPause, onTick) }
         if (d.pending.isNotEmpty()) {
             item(key = "pending:h") { SectionTitle("Remplacements en cours", R.drawable.ic_hourglass) }
             items(d.pending.size) { i -> PendingCard(d.pending[i], d, now) }
@@ -209,12 +219,15 @@ private const val TB = 1024.0 * 1024 * 1024 * 1024
 
 /** The next titles, each with its poster; the main action searches the first one. */
 @Composable
-private fun NextCard(todo: List<Item>, d: Overview, now: Double, onSeeQueue: () -> Unit) {
+private fun NextCard(
+    todo: List<Item>, d: Overview, now: Double, onSeeQueue: () -> Unit, onPause: (Boolean) -> Unit, onTick: () -> Unit,
+) {
     val search = LocalSearch.current
     val st = d.status
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val pace = when {
         !d.settings.enabled -> "vérifications arrêtées"
+        st.stoppedAt != null -> "en pause"
         st.running -> "vérification en cours"
         st.full -> "en attente d'une place"
         st.nextTick == null || st.nextTick <= now + 60 -> "vérification imminente"
@@ -256,6 +269,19 @@ private fun NextCard(todo: List<Item>, d: Overview, now: Double, onSeeQueue: () 
                 Button(onClick = { search(first) }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(56.dp)) {
                     Text("Alléger ${first.label}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (d.settings.enabled && st.canStop) FlowRow(
+                Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val stopped = st.stoppedAt != null
+                if (todo.isNotEmpty() && !stopped && !st.full) OutlinedButton(onClick = onTick, enabled = !st.running) {
+                    Text(if (st.running) "Vérification en cours" else "Vérifier maintenant")
+                }
+                OutlinedButton(onClick = { onPause(!stopped) }) {
+                    Ico(if (stopped) R.drawable.ic_play else R.drawable.ic_pause, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (stopped) "Reprendre" else "Pause")
                 }
             }
         }
@@ -428,7 +454,9 @@ private fun NextCheckCard(d: Overview, now: Double, modifier: Modifier) {
     val lt = st.lastTick
     val next: String
     val frac: Float
-    if (st.running) {
+    if (st.stoppedAt != null) {
+        next = "en pause"; frac = 0f
+    } else if (st.running) {
         next = "en cours"; frac = 1f
     } else if (nt == null || nt <= now + 60) {
         next = "imminente"; frac = 1f

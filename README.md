@@ -151,6 +151,13 @@ prochain tour de son genre, avec ses règles habituelles. Il peut aussi
 retenter les releases déjà écartées pour leurs langues (après avoir assoupli
 les sous-titres exigés, par exemple), revérifiées à l'import.
 
+**Pause et vérification immédiate** : « Pause » arrête les
+vérifications automatiques, même après un redémarrage ; ce qui est en cours
+arrive quand même, et la recherche à la main reste possible. « Vérifier
+maintenant » passe au prochain titre sans attendre (deux minutes au moins entre
+deux, chacune interroge tous les indexeurs). La page et l'application se
+mettent à jour dans les dix secondes dès qu'il se passe quelque chose.
+
 **Fiche d'un titre** : son affiche, son nom ou son sac sous le ballon ouvre la version présente sur
 le serveur, lue dans Radarr/Sonarr : qualité, taille, vidéo (codec, HDR),
 chaque piste audio, sous-titres, version, groupe, fichier ; pour une saison,

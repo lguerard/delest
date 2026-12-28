@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import time
+import zlib
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -68,6 +69,11 @@ _SLIM_LOCK = threading.Lock()          # état partagé : vérification, imports
 _slim_thread: Optional[threading.Thread] = None
 # Vue d'ensemble de la page, gardée un moment (elle interroge les *arr).
 SLIM_UI_CACHE_SECONDS = 120
+# Pause choisie dans Délest : depuis quand (None : pas de pause).
+SLIM_STOPPED: Optional[float] = None
+# Écart minimal entre deux vérifications demandées à la main.
+SLIM_TICK_GAP = 120
+_SLIM_START_LOCK = threading.Lock()
 _slim_ui_cache: Dict = {}
 
 
@@ -260,6 +266,25 @@ def slim_gains() -> list:
         except Exception as exc:             # abîmé : jamais réécrit, l'historique en attendant
             log(f"slim: gains file unreadable ({exc}), using the history")
             return slim_gains_from_history(h)
+
+
+def slim_version() -> str:
+    """Change dès que la page a du nouveau à montrer : à comparer, rien d'autre.
+
+    L'état, l'historique et les réglages sont des fichiers : leurs dates
+    suffisent. Les relevés de la seedbox (chaque minute) ne comptent pas.
+    """
+    seen = []
+    for f in sorted(SLIM_STATE_FILE.parent.glob("*.json")):
+        if f.name == "seedbox_guard.json":
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        seen.append((f.name, st.st_mtime_ns, st.st_size))
+    seen.append((bool(_slim_thread and _slim_thread.is_alive()), _slim_last, sorted(_slim_alerts.items())))
+    return f"{zlib.crc32(repr(seen).encode()):08x}"
 
 
 def slim_record(key: Optional[str], entry: Dict, text: str = "") -> None:

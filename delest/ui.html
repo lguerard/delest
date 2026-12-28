@@ -240,7 +240,7 @@ details.more[open] > summary svg, details.group[open] > summary svg.chev { trans
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .facts dd div + div { margin-top: 4px; }
-.sheet .acts-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.acts-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .sheet .acts-row a { text-decoration: none; }
 .sheet .note { color: var(--muted); margin: 8px 0 16px; }
 
@@ -399,6 +399,9 @@ const ICONS = {
   hourglass: "M6 2h12M6 22h12M7 2c0 5 5 6 5 10s-5 5-5 10M17 2c0 5-5 6-5 10s5 5 5 10",
   down: "M23 18l-9.5-9.5-5 5L1 6M17 18h6v-6",
   feather: "M12 3v13M6 10l6 6 6-6M5 21h14",
+  pause: "M9 5v14M15 5v14",
+  play: "M7 4.5v15l12-7.5z",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
   ban: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8",
   undo: "M3 7v6h6M21 17a9 9 0 0 0-15-6.7L3 13",
   film: "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4",
@@ -974,6 +977,7 @@ function renderTop() {
 
   let next;
   if (!st_.enabled) next = "vérifications arrêtées";
+  else if (st.stopped_at) next = "en pause";
   else if (st.running) next = "vérification en cours";
   else if (st.full) next = "en attente d'une place";
   else if (!st.next_tick || st.next_tick <= now + 60) next = "vérification imminente";
@@ -1004,6 +1008,12 @@ function renderTop() {
   $("best").replaceChildren(boxHead("Plus gros allègements", ""), ...[...imp].sort((a, b) => (b.before - b.after) - (a.before - a.after)).slice(0, 3)
     .map((t) => lineRow(known(t), [size(t.before) + " → " + size(t.after)], h("span", { class: "end", text: "−" + size(t.before - t.after) }))));
 
+  // Vérifier sans attendre, ou tout mettre en pause.
+  if (st_.enabled && "stopped_at" in st) $("next").append(h("div", { class: "acts-row" },
+    todo.length && !st.stopped_at && !st.full ? h("button", { class: "btn soft", type: "button", disabled: st.running || null, onclick: tickNow },
+      icon("bolt"), st.running ? "Vérification en cours" : "Vérifier maintenant") : null,
+    h("button", { class: "btn soft", type: "button", onclick: () => setPaused(!st.stopped_at) }, icon(st.stopped_at ? "play" : "pause"), st.stopped_at ? "Reprendre" : "Pause")));
+
   const focused = (id) => document.activeElement && document.activeElement.id === id;
   const keep = (id, make) => focused(id) ? $(id).closest(".stat") : make();
   $("rules").replaceChildren(boxHead("Réglages", "Même contenu, revu après " + st_.recheck_days + " jours."), ...[
@@ -1026,13 +1036,17 @@ function render() {
   const paused = Object.keys(st.paused || {}).length, errs = Object.keys(st.errors || {}).length;
   const [txt, c, live] = !s_.enabled ? ["Désactivé", "var(--muted)"]
     : errs ? ["Erreur", "var(--bad)"]
-    : paused ? ["En pause", "var(--warn)"]
+    : st.stopped_at ? ["En pause", "var(--warn)"]
+    : paused ? ["Indexeurs en panne", "var(--warn)"]
     : st.running ? ["Vérification…", "var(--accent)", true]
     : ["Actif", "var(--ok)"];
   state.textContent = txt; state.style.setProperty("--c", c); state.classList.toggle("live", !!live);
 
   const banners = [];
   const banner = (cls, ic, text) => h("div", { class: "banner " + cls }, icon(ic), h("div", { text: text }));
+  if (s_.enabled && st.stopped_at) banners.push(h("div", { class: "banner warn" }, icon("pause"), h("div", {},
+    "En pause depuis " + ago(st.stopped_at).replace("il y a ", "") + " : plus aucune vérification automatique. Les remplacements en cours arrivent quand même.",
+    h("div", {}, h("button", { class: "linkbtn", type: "button", onclick: () => setPaused(false) }, "Reprendre")))));
   for (const [app, title] of Object.entries(st.alerts || {}))
     banners.push(banner("warn", "alert", (app === "slim" ? "" : app + " : ") + title +
       (st.paused && st.paused[app] ? " (depuis " + ago(st.paused[app]).replace("il y a ", "") + ")" : "")));
@@ -1369,6 +1383,13 @@ function abandonButton(r) {
     } }, icon("ban"), h("span", { class: "lbl", text: "abandonner" }));
 }
 
+const setPaused = (on) => act("api/pause", { paused: on }, on ? "" : "Délest reprend ses vérifications.");
+const tickNow = () => act("api/tick", { now: true }, "Vérification lancée : elle peut prendre quelques minutes.");
+async function act(path, body, done) {
+  try { await api(path, body); } catch (e) { return notice("bad", "Refusé : " + e.message); }
+  await load(true);
+  if (done) notice("info", done);      // la pause a déjà son bandeau
+}
 function askExclude(r) {
   const series = r.exclude_key.startsWith("series:"), back = !!r.hand_excluded;
   if (!back && !confirm("Exclure " + (series ? "la série « " : "« ") + r.exclude_label +
@@ -1431,7 +1452,17 @@ $("q").addEventListener("input", render);
 load(false);
 const typing = () => document.activeElement && (["rhythm", "subs", "ratio", "maxpending"].includes(document.activeElement.id) ||
   ($("view").contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)));
-setInterval(() => { if (!typing()) load(false); }, 60000);
+setInterval(() => { if (!typing() && !document.hidden) load(false); }, 60000);
+// Entre deux : un simple numéro de version, qui change dès qu'il se passe quelque chose.
+async function peek() {
+  if (!data || !data.version || document.hidden || typing() || $("refresh").disabled) return;
+  try {
+    const r = await fetch("api/version", { cache: "no-store" });
+    if (r.ok && (await r.json()).version !== data.version) load(false);
+  } catch (e) { /* le prochain chargement dira ce qui ne va pas */ }
+}
+setInterval(peek, 10000);
+document.addEventListener("visibilitychange", peek);
 setInterval(() => { if (data && !typing()) renderTop(); }, 15000);
 </script>
 </body>

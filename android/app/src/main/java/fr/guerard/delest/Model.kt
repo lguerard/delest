@@ -52,6 +52,8 @@ data class Status(
     val lastTick: Double?, val nextTick: Double?, val running: Boolean, val nextKind: String?,
     val paused: Map<String, Double>, val alerts: Map<String, String>, val errors: Map<String, String>,
     val full: Boolean,
+    /** Paused by hand since then; [canStop]: false with an older server, without pause nor check on demand. */
+    val stoppedAt: Double? = null, val canStop: Boolean = false,
 )
 
 /** A release looked at during a check, among those closest to being taken. */
@@ -172,6 +174,8 @@ data class Overview(
     val gains: List<Item>? = null,
     /** The addresses of Radarr (movie) and Sonarr (season) for a browser; empty: same host as Délest, usual ports. */
     val links: Map<String, String> = emptyMap(),
+    /** Changes when there is something new to show; null: an older server. */
+    val version: String? = null,
 ) {
     /** What was lightened for good: replaced, not a longer cut picked by hand. */
     val lightened: List<Item> by lazy {
@@ -248,13 +252,14 @@ data class Overview(
                 running = st.bool("running"), nextKind = st.str("next_kind"),
                 paused = st.obj("paused").dblMap(), alerts = st.obj("alerts").strMap(),
                 errors = st.obj("errors").strMap(), full = st.bool("full"),
+                stoppedAt = st.dbl("stopped_at"), canStop = st.has("stopped_at"),
             )
             val titles = j.obj("titles")?.let { o ->
                 o.keys().asSequence().mapNotNull { k -> o.optJSONObject(k)?.let { item(it, k) } }
                     .associateBy { it.key }
             } ?: emptyMap()
             return Overview(
-                generated = j.dbl("generated"), settings = settings, status = status,
+                version = j.str("version"), generated = j.dbl("generated"), settings = settings, status = status,
                 pending = j.arr("pending").objects().map { item(it, null) },
                 rows = j.arr("rows").objects().map { item(it, null) },
                 titles = titles,

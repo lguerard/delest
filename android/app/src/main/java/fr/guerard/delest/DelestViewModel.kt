@@ -33,9 +33,40 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun api() = _state.value.server?.let(::Api)
 
+    private var again = false
+
+    /** Loads again only if something changed on the server. */
+    suspend fun peek() {
+        val api = api() ?: return
+        val shown = _state.value.data?.version ?: return
+        if (_state.value.loading) return
+        val now = runCatching { api.version() }.getOrNull() ?: return
+        if (now.isNotEmpty() && now != shown) load()
+    }
+
+    fun setPaused(on: Boolean) = ask(if (on) "Délest est en pause" else "Délest reprend ses vérifications") { it.pause(on) }
+
+    fun tickNow() = ask("Vérification lancée : elle peut prendre quelques minutes") { it.tick() }
+
+    private fun ask(done: String, action: suspend (Api) -> Unit) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                action(api)
+                _state.update { it.copy(message = done) }
+                load(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(message = "Refusé : " + friendly(e)) }
+            }
+        }
+    }
+
     fun load(refresh: Boolean = false) {
         val api = api() ?: return
-        if (_state.value.loading) return
+        if (_state.value.loading) {
+            again = again || refresh                 // asked after an action: not lost, just later
+            return
+        }
         _state.update { it.copy(loading = true) }
         viewModelScope.launch {
             try {
@@ -43,6 +74,10 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(data = data, error = null, loading = false) }
             } catch (e: Exception) {
                 _state.update { it.copy(error = friendly(e), loading = false) }
+            }
+            if (again) {
+                again = false
+                load(true)
             }
         }
     }
