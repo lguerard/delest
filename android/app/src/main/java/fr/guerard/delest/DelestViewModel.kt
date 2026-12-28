@@ -3,7 +3,11 @@ package fr.guerard.delest
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.viewModelScope
+import fr.guerard.delest.widget.DelestWidget
+import fr.guerard.delest.widget.Figures
+import fr.guerard.delest.widget.FiguresStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +65,15 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The home screen widget, if there is one, shows what the app just read. */
+    private suspend fun showOnWidget(data: Overview) {
+        val app = getApplication<Application>()
+        runCatching {
+            FiguresStore.write(app, Figures.of(data))
+            DelestWidget().updateAll(app)
+        }
+    }
+
     fun load(refresh: Boolean = false) {
         val api = api() ?: return
         if (_state.value.loading) {
@@ -72,6 +85,7 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val data = api.overview(refresh)
                 _state.update { it.copy(data = data, error = null, loading = false) }
+                showOnWidget(data)
             } catch (e: Exception) {
                 _state.update { it.copy(error = friendly(e), loading = false) }
             }
@@ -94,6 +108,7 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
                 val data = Api(base).overview(false)
                 prefs.edit().putString("server", base).apply()
                 _state.update { UiState(server = base, data = data) }
+                showOnWidget(data)
             } catch (e: Exception) {
                 _state.update { it.copy(connecting = false, setupError = friendly(e)) }
             }
@@ -103,6 +118,8 @@ class DelestViewModel(app: Application) : AndroidViewModel(app) {
     fun forget() {
         prefs.edit().remove("server").apply()
         _state.value = UiState()
+        FiguresStore.clear(getApplication())
+        viewModelScope.launch { runCatching { DelestWidget().updateAll(getApplication<Application>()) } }
     }
 
     fun exclude(item: Item, excluded: Boolean) {

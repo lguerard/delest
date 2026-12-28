@@ -249,6 +249,10 @@ journal, rythme et exclusions, versions longues et dossiers non suivis (menu ⋮
    [Releases](https://github.com/lguerard/delest/releases) (étiquettes
    `app-v…`) et l'installer (autoriser les sources inconnues).
 2. Saisir l'adresse de la page, par exemple `192.168.1.10:8098`.
+3. Pour le widget : appui long sur l'écran d'accueil, « Widgets », « Délest ».
+   Il montre la place gagnée, les remplacements en cours et l'avancement, à
+   jour toutes les 30 minutes environ et à chaque ouverture de l'application.
+   Loin du réseau du serveur, il garde les derniers chiffres et leur date.
 
 Elle parle à l'API de la page : même réseau local, ou Tailscale. Aucune
 adresse n'est inscrite dans l'application, et la page ne doit pas pour
