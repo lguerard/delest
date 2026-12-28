@@ -317,6 +317,11 @@ def selftest() -> None:
             for image in images:
                 with urllib.request.urlopen(f"{base}/{image}") as r:
                     assert r.headers["Content-Type"] == "image/webp" and r.read(4) == b"RIFF"
+            pngs = set(re.findall(r"img/[a-z]+\.png", page))
+            assert pngs
+            for image in pngs:
+                with urllib.request.urlopen(f"{base}/{image}") as r:
+                    assert r.headers["Content-Type"] == "image/png" and r.read(4) == b"\x89PNG"
             try:
                 urllib.request.urlopen(base + "/fonts/OFL.txt")
                 raise AssertionError("OFL.txt servi")

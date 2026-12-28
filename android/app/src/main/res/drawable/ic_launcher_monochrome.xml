@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hot air balloon silhouette for Material You themed icons (Android 13+). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Center panel -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,26 C57.2,26 59.9,33.5 59.9,43.2 C59.9,43.4 59.9,43.6 59.9,43.8 L48.1,43.8 C48.1,43.6 48.1,43.4 48.1,43.2 C48.1,33.5 50.8,26 54,26 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48.1,45.8 L59.9,45.8 C59.6,52.8 58.0,59.5 56.2,64.8 L51.8,64.8 C50.0,59.5 48.4,52.8 48.1,45.8 Z" />
+    <!-- Left panel -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M51.2,26.4 C47.7,30.2 46.1,36.2 46.0,43.8 L35.5,43.8 C35.5,34.4 42.1,26.8 51.2,26.4 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35.6,45.8 L46.1,45.8 C46.4,52.6 47.9,59.3 49.6,64.8 L48.4,64.8 L47.8,62.2 C42.2,57.7 36.4,52.0 35.6,45.8 Z" />
+    <!-- Right panel -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56.8,26.4 C65.9,26.8 72.5,34.4 72.5,43.8 L62.0,43.8 C61.9,36.2 60.3,30.2 56.8,26.4 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61.9,45.8 L72.4,45.8 C71.6,52.0 65.8,57.7 60.2,62.2 L59.6,64.8 L58.4,64.8 C60.1,59.3 61.6,52.6 61.9,45.8 Z" />
+    <!-- Rigging lines -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M49.2,65.5 L50.2,71.1 M58.8,65.5 L57.8,71.1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <!-- Basket -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M47.8,71.5 L60.2,71.5 C60.8,71.5 61.2,72.0 61.1,72.6 L60.2,79.6 C60.0,80.5 59.2,81.2 58.2,81.2 L49.8,81.2 C48.8,81.2 48.0,80.5 47.8,79.6 L46.9,72.6 C46.8,72.0 47.2,71.5 47.8,71.5 Z" />
+</vector>
