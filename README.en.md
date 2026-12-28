@@ -254,6 +254,7 @@ services:
 | `DELEST_ENABLED` | `false` | `false`: the page only, no search |
 | `RADARR_URL`, `RADARR_API_KEY` | | Radarr (movies); empty = no movies |
 | `SONARR_URL`, `SONARR_API_KEY` | | Sonarr (seasons); empty = no series |
+| `RADARR_PUBLIC_URL`, `SONARR_PUBLIC_URL` | | their address in a browser (`https://radarr.example.com`), for the links of the page and the app; empty = Délest's host, ports 7878 and 8989 |
 | `DELEST_INTERVAL_MINUTES` | `30` | one title checked per interval (settable on the page, 5 to 720) |
 | `DELEST_RATIO` | `0.6` | largest replacement, as a share of the current size |
 | `DELEST_RECHECK_DAYS` | `14` | delay before checking a title without a result again |

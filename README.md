@@ -270,6 +270,7 @@ services:
 | `DELEST_ENABLED` | `false` | `false` : la page seule, aucune recherche |
 | `RADARR_URL`, `RADARR_API_KEY` | | Radarr (films) ; vide = pas de films |
 | `SONARR_URL`, `SONARR_API_KEY` | | Sonarr (saisons) ; vide = pas de séries |
+| `RADARR_PUBLIC_URL`, `SONARR_PUBLIC_URL` | | leur adresse dans un navigateur (`https://radarr.exemple.fr`), pour les liens de la page et de l'application ; vide = la machine de Délest, ports 7878 et 8989 |
 | `DELEST_INTERVAL_MINUTES` | `30` | un titre vérifié par intervalle (réglable dans la page, 5 à 720) |
 | `DELEST_RATIO` | `0.6` | taille maximale du remplacement, part de l'actuelle |
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |

@@ -1519,9 +1519,24 @@ def selftest() -> None:
 
     _test_long_cuts(rel, film, full, same, G)
     _test_details(G)
+    _test_public_url()
     _test_gains(G)
     _test_title_history(G)
     print("selftest OK")
+
+
+def _test_public_url() -> None:
+    """L'adresse publique d'une app : http(s) seulement, sans barre finale."""
+    import os
+
+    try:
+        for value, want in (("https://radarr.exemple/ ", "https://radarr.exemple"), ("", ""),
+                            ("javascript:alert(1)", ""), ("radarr.exemple", "")):
+            os.environ["DELEST_TEST_URL"] = value
+            assert common.public_url("DELEST_TEST_URL") == want, value
+    finally:
+        os.environ.pop("DELEST_TEST_URL", None)
+    assert set(slim_overview(refresh=True)["links"]) == {"movie", "season"}
 
 
 def _test_gains(G) -> None:

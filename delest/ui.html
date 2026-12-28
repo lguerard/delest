@@ -439,9 +439,9 @@ function ago(t) {
 function pct(x) { return Math.round(x * 100) + " %"; }
 function link(r) {
   if (!r.slug) return null;
-  const port = r.kind === "movie" ? 7878 : 8989;
-  const path = r.kind === "movie" ? "/movie/" : "/series/";
-  return location.protocol + "//" + location.hostname + ":" + port + path + encodeURIComponent(r.slug);
+  const movie = r.kind === "movie", set = (data.links || {})[movie ? "movie" : "season"];     // RADARR_PUBLIC_URL, SONARR_PUBLIC_URL
+  const base = set || location.protocol + "//" + location.hostname + ":" + (movie ? 7878 : 8989);
+  return base + (movie ? "/movie/" : "/series/") + encodeURIComponent(r.slug);
 }
 // TMDB donne l'original (plusieurs Mo) : sa vignette suffit.
 const thumb = (url, w) => url.replace("/t/p/original/", "/t/p/w" + w + "/");

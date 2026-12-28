@@ -28,6 +28,21 @@ def env(name: str, default: str = "") -> str:
 
 RADARR = ("Radarr", env("RADARR_URL").rstrip("/"), env("RADARR_API_KEY"))
 SONARR = ("Sonarr", env("SONARR_URL").rstrip("/"), env("SONARR_API_KEY"))
+
+
+def public_url(name: str) -> str:
+    """The address a browser uses to open an app ("" when unset or unusable).
+
+    ``RADARR_URL`` is often a container name; this one goes into the page's
+    links, so only http(s) addresses are kept.
+    """
+    url = env(name).rstrip("/")
+    if url and not url.lower().startswith(("http://", "https://")):
+        log(f"{name}: http:// or https:// expected, ignored")
+        return ""
+    return url
+
+
 CONFIG_DIR = Path(env("DELEST_CONFIG_DIR", "/config"))
 _LOG_LOCK = threading.Lock()
 
@@ -38,6 +53,10 @@ def log(msg: str) -> None:
     with _LOG_LOCK:
         sys.stdout.write(line)
         sys.stdout.flush()
+
+
+RADARR_PUBLIC_URL = public_url("RADARR_PUBLIC_URL")
+SONARR_PUBLIC_URL = public_url("SONARR_PUBLIC_URL")
 
 
 def arr_api(target, method: str, path: str, **kwargs):

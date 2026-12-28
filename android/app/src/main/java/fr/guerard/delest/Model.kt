@@ -170,6 +170,8 @@ data class Overview(
     val long: LongCuts? = null,
     /** Every replacement imported, oldest first ([titles] only keeps a title's last result); null: an older server. */
     val gains: List<Item>? = null,
+    /** The addresses of Radarr (movie) and Sonarr (season) for a browser; empty: same host as Délest, usual ports. */
+    val links: Map<String, String> = emptyMap(),
 ) {
     /** What was lightened for good: replaced, not a longer cut picked by hand. */
     val lightened: List<Item> by lazy {
@@ -256,6 +258,7 @@ data class Overview(
                 pending = j.arr("pending").objects().map { item(it, null) },
                 rows = j.arr("rows").objects().map { item(it, null) },
                 titles = titles,
+                links = j.obj("links").strMap().filterValues { it.startsWith("http://") || it.startsWith("https://") },
                 gains = j.arr("gains")?.objects()?.map { item(it, null) },
                 events = j.arr("events").objects().map {
                     Event(it.dbl("at"), it.str("result") ?: "", it.str("label"), it.str("key"), it.str("text"))
