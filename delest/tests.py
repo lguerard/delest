@@ -1520,9 +1520,98 @@ def selftest() -> None:
     _test_long_cuts(rel, film, full, same, G)
     _test_details(G)
     _test_public_url()
+    _test_pause_and_tick()
     _test_gains(G)
     _test_title_history(G)
     print("selftest OK")
+
+
+def _test_pause_and_tick() -> None:
+    """Pause, vérification sur demande, numéro de version de la page."""
+    import tempfile
+    import urllib.error
+    import urllib.request
+    from . import engine
+
+    saved = (state.SLIM_STATE_FILE, state.SLIM_ENABLED, state._slim_last, state._slim_thread, state.SLIM_STOPPED,
+             engine.slim_tick, common.RADARR, common.SONARR, state.SLIM_LONG_SCAN)
+    ran, go = [], threading.Event()
+
+    def refused(call, word):
+        try:
+            call()
+        except ValueError as exc:
+            assert word in str(exc), exc
+            return
+        raise AssertionError(word)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim_state.json"
+            common.RADARR, common.SONARR = ("Radarr", "", ""), ("Sonarr", "", "")
+            state.SLIM_ENABLED, state._slim_thread, state.SLIM_STOPPED = True, None, None
+
+            def tick():
+                state._slim_last = time.time()
+                ran.append(1)
+                go.wait(5)
+            engine.slim_tick = tick
+            now = time.time()
+            state._slim_last = now - 30
+            refused(engine.slim_tick_now, "réessaie dans")               # les indexeurs viennent de servir
+            state._slim_last = now - 200
+            before = state.slim_version()
+            assert engine.slim_tick_now() == {"started": True}
+            refused(engine.slim_tick_now, "déjà en cours")
+            slim_start()                                                 # la boucle, au même moment
+            assert before != state.slim_version()                        # la page le voit
+            go.set()
+            state._slim_thread.join(5)
+            assert len(ran) == 1
+            state._slim_last = now - 1e6
+            save_slim_state({**load_slim_state(), "pending": {str(i): {"key": f"movie:{i}"} for i in range(state.SLIM_MAX_PENDING)}})
+            refused(engine.slim_tick_now, "maximum")
+            save_slim_state({**load_slim_state(), "pending": {}})
+            # en pause : ni la boucle ni la demande ; gardée au redémarrage, notée au journal
+            engine.slim_set_stopped(True)
+            slim_start()
+            refused(engine.slim_tick_now, "pause")
+            assert len(ran) == 1 and slim_overview()["status"]["stopped_at"]
+            state.SLIM_STOPPED = None
+            slim_settings_load()
+            assert state.SLIM_STOPPED and "pause" in load_slim_history()["events"][0]["text"]
+            engine.slim_set_stopped(True)                                # déjà en pause : rien de plus
+            assert len(load_slim_history()["events"]) == 1
+            # la même chose par la page
+            server = slim_ui_server(0)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+
+            def call(path, body=None):
+                req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read())
+            assert call("/api/tick", {"now": True}) == (400, {"error": "Délest est en pause"})
+            assert call("/api/pause", {"paused": "oui"})[0] == 400
+            v = call("/api/version")[1]["version"]
+            assert v == call("/api/slim")[1]["version"] == call("/api/version")[1]["version"]
+            assert call("/api/pause", {"paused": False}) == (200, {"paused": False})
+            assert call("/api/slim")[1]["status"]["stopped_at"] is None and call("/api/version")[1]["version"] != v
+            assert not _slim_settings_file().exists()
+            assert call("/api/tick", {"now": True}) == (200, {"started": True})
+            state._slim_thread.join(5)
+            assert len(ran) == 2
+            server.shutdown()
+            server.server_close()
+            state.SLIM_ENABLED = False
+            refused(engine.slim_tick_now, "coupé")
+    finally:
+        (state.SLIM_STATE_FILE, state.SLIM_ENABLED, state._slim_last, state._slim_thread, state.SLIM_STOPPED,
+         engine.slim_tick, common.RADARR, common.SONARR, state.SLIM_LONG_SCAN) = saved
+        state._slim_ui_cache.clear()
 
 
 def _test_public_url() -> None:

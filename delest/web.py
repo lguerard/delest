@@ -14,7 +14,7 @@ from .state import (
     SLIM_INTERVAL_ENV, _SLIM_LOCK, _slim_paused_since,
     SLIM_MAX_PENDING_BOUNDS, SLIM_MAX_PENDING_ENV, SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
     SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
-    slim_gains, slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
+    slim_gains, slim_set_excluded, slim_version, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
 )
 from .rules import (
     _resolution, slim_floors, slim_movie_status, _slim_poster,
@@ -23,7 +23,7 @@ from .rules import (
 from . import manual, media
 from .engine import (_slim_check_long_scan, _slim_check_max_pending, _slim_check_minutes,
                      _slim_check_ratio, slim_set_interval, slim_set_long_scan, slim_set_max_pending,
-                     slim_set_ratio, slim_set_subtitles, _slim_settings_read, slim_sonarr_v5)
+                     slim_set_ratio, slim_set_stopped, slim_set_subtitles, slim_tick_now, _slim_settings_read, slim_sonarr_v5)
 from .details import details
 from .longcuts import long_hide, long_overview
 from .hooks import guard_feed_snapshot
@@ -31,7 +31,7 @@ from .unmanaged import unmanaged_adopt, unmanaged_hide, unmanaged_lookup, unmana
 
 UNMANAGED_ROUTES = ("/api/unmanaged/lookup", "/api/unmanaged/adopt", "/api/unmanaged/hide")
 POST_ROUTES = ("/api/settings", "/api/exclude", "/api/search", "/api/grab", "/api/requeue",
-               "/api/abandon", "/api/long/hide") + UNMANAGED_ROUTES
+               "/api/abandon", "/api/long/hide", "/api/pause", "/api/tick") + UNMANAGED_ROUTES
 
 
 # La page (LAN, sans connexion) : lecture, rythme, exclusions
@@ -43,7 +43,9 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
     """Tout ce que montre l'interface : réglages, état, file d'attente, exclus,
     historique. Lecture seule : ne lance aucune recherche d'indexeur."""
     now = time.time() if now is None else now
-    if not refresh and _slim_ui_cache.get("at", 0) > now - SLIM_UI_CACHE_SECONDS:
+    version = slim_version()            # avant de lire : un changement pendant la lecture se verra
+    if not refresh and _slim_ui_cache.get("at", 0) > now - SLIM_UI_CACHE_SECONDS \
+            and _slim_ui_cache["data"]["version"] == version:
         return _slim_ui_cache["data"]
     with _SLIM_LOCK:
         st = load_slim_state()
@@ -95,7 +97,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         r["hand_excluded"] = r["exclude_key"] in st["excluded"]
         r["rejected"] = len(st.get("rejected", {}).get(r["key"]) or [])
     data = {
-        "generated": now,
+        "generated": now, "version": version,
         "settings": {"enabled": state.SLIM_ENABLED, "ratio": state.SLIM_RATIO,
                      "ratio_env": SLIM_RATIO_ENV, "ratio_bounds": list(SLIM_RATIO_BOUNDS),
                      "ratio_overridden": "ratio_pct" in _settings_saved(),
@@ -116,6 +118,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "status": {"last_tick": state._slim_last or None,
                    "next_tick": (state._slim_last + state.SLIM_INTERVAL) if state._slim_last else None,
                    "running": bool(state._slim_thread and state._slim_thread.is_alive()),
+                   "stopped_at": state.SLIM_STOPPED,
                    "next_kind": st["next"], "paused": dict(_slim_paused_since),
                    "alerts": dict(_slim_alerts), "errors": errors,
                    "full": len(st["pending"]) >= state.SLIM_MAX_PENDING},
@@ -209,6 +212,9 @@ def slim_ui_server(port: int):
                     body, code = {"error": str(exc)}, 500
                 self._send(code, json.dumps(body, ensure_ascii=False).encode(),
                            "application/json; charset=utf-8")
+            elif path == "/api/version":     # légère : ni Radarr ni Sonarr
+                self._send(200, json.dumps({"version": slim_version()}).encode(),
+                           "application/json; charset=utf-8")
             elif path == "/api/slim":
                 try:
                     data = dict(slim_overview(refresh="refresh=1" in query.split("&")))
@@ -266,6 +272,11 @@ def slim_ui_server(port: int):
                 if route == "/api/long/hide":
                     return reply(200, {"changed": long_hide(body.get("key"), body.get("hidden"),
                                                             body.get("label") or "")})
+                if route == "/api/pause":
+                    slim_set_stopped(body.get("paused"))
+                    return reply(200, {"paused": bool(state.SLIM_STOPPED)})
+                if route == "/api/tick":
+                    return reply(200, slim_tick_now())
                 if route == "/api/exclude":
                     if not isinstance(body.get("excluded"), bool):
                         raise ValueError("excluded (true/false) attendu")

@@ -39,4 +39,16 @@ class ModelTest {
         assertEquals("http://nas:8989/series/s", arrLink("http://nas:8098", Item(key = "season:1:1", kind = "season", label = "", slug = "s"), d.links))
         assertTrue(Overview.parse("""{"links":{"movie":"javascript:alert(1)"}}""").links.isEmpty())
     }
+
+    @Test fun pause() {
+        val old = Overview.parse("""{"status":{"paused":{"Radarr":5}}}""")       // indexers down, not a pause
+        assertNull(old.status.stoppedAt)
+        assertEquals(false, old.status.canStop)
+        assertNull(old.version)
+        val running = Overview.parse("""{"version":"a1","status":{"stopped_at":null}}""")
+        assertNull(running.status.stoppedAt)
+        assertTrue(running.status.canStop)
+        assertEquals("a1", running.version)
+        assertEquals(12.0, Overview.parse("""{"status":{"stopped_at":12}}""").status.stoppedAt!!, 0.0)
+    }
 }

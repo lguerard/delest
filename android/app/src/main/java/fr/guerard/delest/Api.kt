@@ -22,6 +22,21 @@ class Api(private val base: String) {
         Overview.parse(call("GET", "/api/slim" + if (refresh) "?refresh=1" else "", null))
     }
 
+    /** Cheap to ask (neither Radarr nor Sonarr): another value than [Overview.version] means news. */
+    suspend fun version(): String = withContext(Dispatchers.IO) { JSONObject(call("GET", "/api/version", null)).optString("version") }
+
+    /** Stops or resumes the automatic checks. */
+    suspend fun pause(on: Boolean) = withContext(Dispatchers.IO) {
+        call("POST", "/api/pause", JSONObject().put("paused", on))
+        Unit
+    }
+
+    /** Checks the next title now; refused with the reason (paused, running, too soon...). */
+    suspend fun tick() = withContext(Dispatchers.IO) {
+        call("POST", "/api/tick", JSONObject().put("now", true))
+        Unit
+    }
+
     suspend fun exclude(key: String, excluded: Boolean, label: String) = withContext(Dispatchers.IO) {
         call("POST", "/api/exclude", JSONObject().put("key", key).put("excluded", excluded).put("label", label))
         Unit

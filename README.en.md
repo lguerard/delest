@@ -142,6 +142,12 @@ with its usual rules. It can also retry the releases already rejected for
 their languages (after relaxing the subtitles required, say), checked again
 on import.
 
+**Pause and check now**: "Pause" stops the automatic checks, across
+restarts too; replacements in flight still arrive and searching by hand still
+works. "Vérifier maintenant" checks the next title at once (at least two
+minutes apart: each one asks every indexer). The page and the app refresh
+within ten seconds when something happens.
+
 **A title's sheet**: its poster, name or bag under the balloon opens the version on the server, read
 from Radarr/Sonarr: quality, size, video (codec, HDR), every audio track,
 subtitles, cut, group, file; for a season, what differs between episodes.

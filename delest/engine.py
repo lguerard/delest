@@ -143,7 +143,7 @@ def _slim_alert_clear(who: str) -> None:
 def slim_tick(now: Optional[float] = None) -> None:
     """Un titre vérifié par intervalle (films et saisons en alternance)."""
     now = time.time() if now is None else now
-    if not state.SLIM_ENABLED or now - state._slim_last < state.SLIM_INTERVAL:
+    if not state.SLIM_ENABLED or state.SLIM_STOPPED or now - state._slim_last < state.SLIM_INTERVAL:
         return
     state._slim_last = now
     with _SLIM_LOCK:
@@ -259,13 +259,51 @@ def slim_start() -> None:
     """Lancer la vérification dans un fil à part : une recherche d'indexeurs
     peut prendre plusieurs minutes, et ne doit jamais bloquer les imports ni
     la page (10/12/2026, encore dans flood-sync : sa boucle figée)."""
-    if not state.SLIM_ENABLED or (state._slim_thread and state._slim_thread.is_alive()):
-        return
+    with state._SLIM_START_LOCK:          # la boucle et « vérifier maintenant » : jamais deux à la fois
+        _slim_start()
+
+
+def slim_tick_now(now: Optional[float] = None) -> Dict:
+    """Vérifier le prochain titre sans attendre son tour, sur demande.
+
+    Raises
+    ------
+    ValueError
+        Refusé, avec la raison : coupé, en pause, déjà en cours, trop de
+        remplacements en cours, ou à peine deux minutes après la précédente
+        (chaque vérification interroge tous les indexeurs).
+    """
+    now = time.time() if now is None else now
+    with state._SLIM_START_LOCK:
+        if not state.SLIM_ENABLED:
+            raise ValueError("Délest est coupé (DELEST_ENABLED=false)")
+        if state.SLIM_STOPPED:
+            raise ValueError("Délest est en pause")
+        if state._slim_thread and state._slim_thread.is_alive():
+            raise ValueError("une vérification est déjà en cours")
+        with _SLIM_LOCK:
+            n = len(load_slim_state()["pending"])
+        if n >= state.SLIM_MAX_PENDING:
+            raise ValueError(f"{n} remplacement(s) déjà en cours, le maximum")
+        wait = state._slim_last + state.SLIM_TICK_GAP - now
+        if wait > 0:
+            raise ValueError(f"dernière vérification à l'instant, réessaie dans {int(wait) + 1} s")
+        last, state._slim_last = state._slim_last, 0.0
+        log("slim: check asked from Délest")
+        if not _slim_start():
+            state._slim_last = last
+    return {"started": True}
+
+
+def _slim_start() -> bool:
+    """Lancer le fil (verrou de départ tenu) ; faux : rien à faire."""
+    if not state.SLIM_ENABLED or state.SLIM_STOPPED or (state._slim_thread and state._slim_thread.is_alive()):
+        return False
     from .longcuts import long_due, long_tick
 
     tour = time.time() - state._slim_last >= state.SLIM_INTERVAL
     if not tour and not long_due():
-        return
+        return False
 
     def run():
         if not tour:                      # la vérification d'abord ; jamais deux à la fois
@@ -283,6 +321,7 @@ def slim_start() -> None:
 
     state._slim_thread = threading.Thread(target=run, name="slim", daemon=True)
     state._slim_thread.start()
+    return True
 
 
 def _slim_settings_file() -> Path:
@@ -320,7 +359,7 @@ def slim_settings_load() -> None:
     """Appliquer les réglages choisis dans Délest (ils priment sur le .env)."""
     state.SLIM_INTERVAL, media.SLIM_SUBTITLES = SLIM_INTERVAL_ENV, media.SLIM_SUBTITLES_ENV
     state.SLIM_RATIO, state.SLIM_MAX_PENDING = SLIM_RATIO_ENV, SLIM_MAX_PENDING_ENV
-    state.SLIM_LONG_SCAN = state.SLIM_LONG_SCAN_ENV
+    state.SLIM_LONG_SCAN, state.SLIM_STOPPED = state.SLIM_LONG_SCAN_ENV, None
     try:
         data = _slim_settings_read()
     except Exception as exc:
@@ -347,10 +386,34 @@ def slim_settings_load() -> None:
     except Exception as exc:
         log(f"slim: parallel replacements setting unreadable ({exc}), using the .env value")
     try:
+        if data.get("stopped_at") is not None:
+            state.SLIM_STOPPED = float(data["stopped_at"]) or None
+    except Exception as exc:
+        log(f"slim: pause setting unreadable ({exc}), not paused")
+    try:
         if data.get("long_scan_min") is not None:
             state.SLIM_LONG_SCAN = _slim_check_long_scan(data["long_scan_min"]) * 60
     except Exception as exc:
         log(f"slim: longer cuts setting unreadable ({exc}), using the .env value")
+
+
+def slim_set_stopped(stopped: bool) -> None:
+    """Mettre en pause les vérifications automatiques, ou les reprendre.
+
+    La pause survit aux redémarrages. Ce qui est déjà en cours arrive et
+    remplace l'ancien fichier ; chercher à la main reste possible.
+    """
+    if not isinstance(stopped, bool):
+        raise ValueError("paused (true/false) attendu")
+    if stopped == bool(state.SLIM_STOPPED):
+        return
+    since = time.time() if stopped else None
+    _slim_settings_write(stopped_at=since)
+    state.SLIM_STOPPED = since
+    _slim_ui_cache.clear()
+    log("slim: automatic checks " + ("paused" if stopped else "resumed") + " from Délest")
+    slim_record(None, {"result": "settings", "label": "Délest"},
+                "vérifications mises en pause" if stopped else "vérifications reprises")
 
 
 def _slim_check_long_scan(minutes) -> float:
