@@ -158,16 +158,6 @@ réglages, chaque taille maximale dit ce qu'elle changerait : les titres déjà
 vérifiés qui auraient une release assez légère, ou ceux qui sortiraient de la
 file.
 
-**Exclure depuis Radarr ou Sonarr** : un film ou une série qui porte
-l'étiquette `delest-ignore` n'est jamais vérifié ni remplacé, et ses versions
-longues ne sont pas signalées. Il apparaît dans « Exclus » ; pour le rétablir,
-retirer l'étiquette. La recherche à la main reste possible.
-
-**Trier et filtrer** : les listes des titres vérifiés, de la file et des exclus
-se trient (taille, lourdeur, dernière vérification, place gagnée) et se filtrent
-(résolution des films, taille, releases déjà écartées). L'ordre de la file, lui,
-ne change pas.
-
 **Pause et vérification immédiate** : « Pause » arrête les
 vérifications automatiques, même après un redémarrage ; ce qui est en cours
 arrive quand même, et la recherche à la main reste possible. « Vérifier
@@ -249,10 +239,6 @@ journal, rythme et exclusions, versions longues et dossiers non suivis (menu ⋮
    [Releases](https://github.com/lguerard/delest/releases) (étiquettes
    `app-v…`) et l'installer (autoriser les sources inconnues).
 2. Saisir l'adresse de la page, par exemple `192.168.1.10:8098`.
-3. Pour le widget : appui long sur l'écran d'accueil, « Widgets », « Délest ».
-   Il montre la place gagnée, les remplacements en cours et l'avancement, à
-   jour toutes les 30 minutes environ et à chaque ouverture de l'application.
-   Loin du réseau du serveur, il garde les derniers chiffres et leur date.
 
 Elle parle à l'API de la page : même réseau local, ou Tailscale. Aucune
 adresse n'est inscrite dans l'application, et la page ne doit pas pour
@@ -304,7 +290,6 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
 | `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus (réglable dans la page, 1 à 10) |
-| `DELEST_IGNORE_TAG` | `delest-ignore` | étiquette Radarr/Sonarr des titres à laisser tranquilles (plusieurs : séparées par des virgules) ; vide = aucune |
 | `DELEST_LOW_SPACE_GB` | `100` | sous cette place libre, les titres les plus gros passent d'abord ; `0` = jamais |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | recherche à part des versions longues : un film par intervalle ; `0` = jamais (réglable dans la page, 30 à 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |

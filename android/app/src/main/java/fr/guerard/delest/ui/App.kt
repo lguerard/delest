@@ -163,11 +163,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
     val tab = Tab.entries[tabIndex]
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(Sort.USUAL) }
-    var resolution by rememberSaveable { mutableIntStateOf(0) }
-    var minGb by rememberSaveable { mutableIntStateOf(0) }
-    var rejected by rememberSaveable { mutableStateOf(false) }
-    val filter = Filter(query, kind, sort, resolution, minGb, rejected)
+    val filter = Filter(query, kind)
     var now by remember { mutableDoubleStateOf(nowSec()) }
     var pulling by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -323,9 +319,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                 LocalRequeue provides vm::requeue, LocalAbandon provides vm::abandon, LocalDetails provides { sheetFor = it },
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    if (tab != Tab.Overview || extra) FilterBar(filter, titles = !extra && tab != Tab.Journal) {
-                        query = it.query; kind = it.kind; sort = it.sort; resolution = it.resolution; minGb = it.minGb; rejected = it.rejected
-                    }
+                    if (tab != Tab.Overview || extra) FilterBar(filter) { query = it.query; kind = it.kind }
                     val pull = rememberPullToRefreshState()
                     val refreshing = pulling && state.loading
                     PullToRefreshBox(

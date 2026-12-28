@@ -125,7 +125,7 @@ body.has-bar main { padding-bottom: 120px; }
 .stat .k svg { color: var(--muted); }
 .stat .v { font: 800 var(--t4)/40px var(--cond); margin-top: 8px; }
 .stat .d { color: var(--muted); font-size: var(--t0); line-height: 16px; margin-top: 8px; }
-.stat select, .um-go select, .filters select { height: 48px; width: 100%; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--fill-2);
+.stat select, .um-go select { height: 48px; width: 100%; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--fill-2);
   box-shadow: inset 0 0 0 1px var(--line); font-weight: 600; }
 #view .card.stat { padding: 16px; border-radius: 16px; }
 .dots { display: flex; gap: 8px; margin-top: 16px; }
@@ -154,9 +154,6 @@ body.has-bar main { padding-bottom: 120px; }
   box-shadow: inset 0 0 0 1px var(--line); font-size: var(--t1); }
 .search input::placeholder { color: var(--muted); opacity: 1; }
 .seg { display: flex; gap: 8px; }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 0 100%; }
-.filters select { width: auto; flex: 0 1 auto; margin: 0; }
-.filters .btn[aria-pressed="true"] { background: var(--cta); color: var(--cta-ink); }
 .list { display: grid; gap: 8px; }
 #view .card { border-radius: 16px; background: var(--fill-2); box-shadow: inset 0 0 0 1px var(--line); }
 .item { display: flex; gap: 16px; padding: 16px; }
@@ -301,7 +298,6 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
   .row > .wbar { grid-column: 3; grid-row: 2; }
   .row > .acts { grid-column: 1 / 5; grid-row: 3; }
   .seg { flex: 1 1 100%; } .seg button { flex: 1; justify-content: center; }
-  .filters select, .filters .btn { flex: 1 1 calc(50% - 4px); min-width: 0; padding-inline: 12px; }
 }
 @media (min-width: 800px) {
   .scene { height: max(560px, 27vw); }
@@ -362,13 +358,6 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
       <nav class="tabs" id="tabs" aria-label="Vues"></nav>
       <div class="search" id="searchbox"><input type="search" id="q" placeholder="Rechercher un titre…" aria-label="Rechercher un titre"></div>
       <div class="seg" id="kind" role="group" aria-label="Type"></div>
-      <div class="filters" id="filters">
-        <select id="fsort" aria-label="Trier par"><option value="">Tri habituel</option><option value="size">Plus gros fichiers</option><option value="weight">Plus lourds par minute</option><option value="old">Vérifiés il y a longtemps</option><option value="recent">Vérifiés récemment</option><option value="gain">Plus gros gains</option></select>
-        <select id="fres" aria-label="Résolution"><option value="">Résolution</option><option value="2160">Films en 2160p</option><option value="1080">Films en 1080p</option><option value="720">Films en 720p ou moins</option></select>
-        <select id="fmin" aria-label="Taille minimale"><option value="">Taille</option><option value="10">Plus de 10 Go</option><option value="20">Plus de 20 Go</option><option value="40">Plus de 40 Go</option><option value="60">Plus de 60 Go</option><option value="100">Plus de 100 Go</option></select>
-        <button class="btn soft" id="frej" type="button" aria-pressed="false" title="Titres dont une release a déjà été écartée après téléchargement">Déjà écartées</button>
-        <button class="linkbtn" id="fclear" type="button" hidden>Tout effacer</button>
-      </div>
     </div>
     <div id="view"></div>
   </section>
@@ -503,7 +492,7 @@ function matches(r) {
 }
 function kindOf(key) { return (key || "").startsWith("movie:") ? "movie" : "season"; }
 
-function checkedList(all) {
+function checkedList() {
   const byKey = new Map(data.rows.map((r) => [r.key, r]));
   const out = [];
   for (const t of Object.values(data.titles)) {
@@ -514,8 +503,7 @@ function checkedList(all) {
   for (const r of data.rows) {
     if (r.checked_at && !data.titles[r.key]) out.push({ ...r, result: "old", at: r.checked_at });
   }
-  if (all) return out;
-  return sorted(out.filter(kept).sort((a, b) => (b.at || 0) - (a.at || 0)));
+  return out.filter(matches).sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 
 // Jauge : la release face à la taille actuelle, avec la limite (ratio) en repère.
@@ -568,45 +556,9 @@ function explainEl(t) {
       : h("div", { class: "meta", text: "Aucune release trouvée." }));
 }
 
-// Filtres et tris des listes de titres (vérifiés, file, exclus).
-const SORTED = ["checked", "queue", "excluded"];
-const flt = { sort: "", res: "", min: "", rej: false };
-const sizeOf = (r) => r.size || r.before || 0;
-function kept(r) {
-  if (!matches(r)) return false;
-  // Sonarr ne donne pas la résolution d'une saison : les films seulement.
-  if (flt.res && !(r.resolution && (flt.res === "720" ? r.resolution <= 720 : r.resolution === Number(flt.res)))) return false;
-  return (!flt.min || sizeOf(r) > Number(flt.min) * 1024 ** 3) && (!flt.rej || r.rejected > 0);
-}
-// Trie si un tri est choisi, sinon laisse l'ordre de la liste.
-function sorted(list) {
-  const at = (r) => r.checked_at || r.at || 0;
-  let by = { size: (a, b) => sizeOf(b) - sizeOf(a), weight: (a, b) => (b.weight || 0) - (a.weight || 0),
-    recent: (a, b) => at(b) - at(a), old: (a, b) => (at(a) || Infinity) - (at(b) || Infinity) || 0 }[flt.sort];
-  if (flt.sort === "gain") {
-    const won = new Map();
-    for (const g of lightened()) won.set(g.key, (won.get(g.key) || 0) + g.before - g.after);
-    by = (a, b) => (won.get(b.key) || 0) - (won.get(a.key) || 0);
-  }
-  return by ? list.sort(by) : list;
-}
-function renderFilters() {
-  const on = !!(flt.sort || flt.res || flt.min || flt.rej);
-  $("filters").hidden = !SORTED.includes(tab);
-  $("fsort").value = flt.sort; $("fres").value = flt.res; $("fmin").value = flt.min;
-  $("frej").setAttribute("aria-pressed", String(flt.rej));
-  $("fclear").hidden = !on;
-}
-for (const [id, k] of [["fsort", "sort"], ["fres", "res"], ["fmin", "min"]])
-  $(id).addEventListener("change", (e) => { flt[k] = e.target.value; render(); });
-$("frej").addEventListener("click", () => { flt.rej = !flt.rej; render(); });
-$("fclear").addEventListener("click", () => { Object.assign(flt, { sort: "", res: "", min: "", rej: false }); render(); });
-const filtering = () => !!($("q").value.trim() || flt.res || flt.min || flt.rej);
-const noMatch = () => empty("search", "Aucun titre avec ces filtres.");
-
 function viewChecked() {
   const list = checkedList();
-  if (!list.length) return filtering() ? noMatch() : empty("inbox", "Aucun titre vérifié pour l'instant.");
+  if (!list.length) return empty("inbox", "Aucun titre vérifié pour l'instant.");
   return h("div", { class: "list" }, list.slice(0, 400).map((t) => {
     let why = t.reason || "", g = null, rel = null;
     if (t.result === "grabbed" || t.result === "imported") {
@@ -635,10 +587,10 @@ function viewQueue() {
   const maxW = Math.max(1, ...all.map((r) => r.weight || 0));
   for (const [k, name, ic] of [["movie", "Films", "film"], ["season", "Saisons", "tv"]]) {
     if (kind && kind !== k) continue;
-    const q = sorted(all.filter((r) => r.kind === k && kept(r)).sort((a, b) => a.rank - b.rank));
+    const q = all.filter((r) => r.kind === k && matches(r)).sort((a, b) => a.rank - b.rank);
     parts.push(h("div", { class: "sect" }, icon(ic), h("h3", { text: name }), h("span", { class: "meta", text: q.length + " titre(s)" }),
       data.status.next_kind === k ? pill("candidate", "prochaine vérification") : null));
-    if (!q.length) { parts.push(h("div", { class: "card" }, filtering() ? noMatch() : empty("check", "Rien à vérifier."))); continue; }
+    if (!q.length) { parts.push(h("div", { class: "card" }, empty("check", "Rien à vérifier."))); continue; }
     parts.push(h("div", { class: "card rows" }, q.slice(0, 300).map((r) => h("div", { class: "row" },
       h("div", { class: "rank", text: String(r.rank) }),
       poster(r, true),
@@ -657,17 +609,17 @@ function viewQueue() {
 function viewExcluded() {
   const groups = new Map();
   for (const r of data.rows) {
-    if (!["excluded", "checked", "failed", "pending"].includes(r.status) || !kept(r)) continue;
+    if (!["excluded", "checked", "failed", "pending"].includes(r.status) || !matches(r)) continue;
     const g = r.status === "excluded" ? r.reason.replace(/\s*\(.*\)$/, "") : GROUPS[r.status];
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(r);
   }
-  if (!groups.size) return filtering() ? noMatch() : empty("check", "Rien d'exclu.");
+  if (!groups.size) return empty("check", "Rien d'exclu.");
   return h("div", { class: "list" }, [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
     .map(([g, rs]) => {
       const d = h("details", { class: "card group", ontoggle: (e) => e.target.open ? openKeys.add("g:" + g) : openKeys.delete("g:" + g) },
         h("summary", {}, h("span", { text: g }), h("span", { class: "n", text: String(rs.length) }), icon("chev", "chev")),
-        h("ul", { class: "glist" }, sorted(rs.sort((a, b) => a.label.localeCompare(b.label))).slice(0, 500).map((r) => {
+        h("ul", { class: "glist" }, rs.sort((a, b) => a.label.localeCompare(b.label)).slice(0, 500).map((r) => {
           const detail = r.status === "excluded" ? (r.reason.match(/\(([^)]*)\)$/) || [])[1]
             : r.status === "checked" && r.checked_at ? "revu " + ago(r.checked_at + data.settings.recheck_days * 86400) : "";
           return h("li", {}, poster(r, true), titleEl(r), detail ? h("span", { class: "meta", text: detail }) : null,
@@ -914,7 +866,7 @@ function viewLong() {
 }
 
 const TABS = [
-  ["checked", "Vérifiés", () => checkedList(true).length, viewChecked],
+  ["checked", "Vérifiés", () => checkedList().length, viewChecked],
   ["queue", "File d'attente", () => data.rows.filter((r) => r.status === "candidate").length, viewQueue],
   ["pending", "En cours", () => data.pending.length, viewPending],
   ["long", "Versions longues", () => ((data.long || {}).items || []).length, viewLong],
@@ -1134,7 +1086,6 @@ function render() {
   $("kind").replaceChildren(...[["", "Tout", "layers"], ["movie", "Films", "film"], ["season", "Séries", "tv"]].map(([v, l, ic]) =>
     h("button", { type: "button", class: v === kind ? "on" : "", "aria-pressed": v === kind ? "true" : "false",
       onclick: () => { kind = v; render(); } }, icon(ic), l)));
-  renderFilters();
   $("view").replaceChildren(TABS.find((t) => t[0] === tab)[3]());
 }
 

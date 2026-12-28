@@ -70,15 +70,6 @@ def _slim_state_status(key: str, st: Dict, now: float) -> Optional[Tuple[str, st
     return None
 
 
-def slim_ignored(item: Dict, st: Dict) -> str:
-    """Pure : l'étiquette Radarr/Sonarr qui tient ce titre à l'écart ("" : aucune).
-
-    ``st["ignored_tags"]`` : id -> nom, pour l'*arr de ce titre (engine.slim_ignored_tags).
-    """
-    tags = st.get("ignored_tags") or {}
-    return next((tags[t] for t in item.get("tags") or [] if t in tags), "")
-
-
 def slim_movie_status(m: Dict, st: Dict, floors: Dict[int, float],
                       now: float) -> Tuple[str, str, float]:
     """Pure : (statut, raison, lourdeur) d'un film ; « candidate » = à vérifier.
@@ -88,8 +79,6 @@ def slim_movie_status(m: Dict, st: Dict, floors: Dict[int, float],
     f = m.get("movieFile") or {}
     if f"movie:{m.get('id')}" in st.get("excluded", {}):
         return "excluded", "exclu à la main", 0.0
-    if slim_ignored(m, st):
-        return "excluded", f"exclu par étiquette ({slim_ignored(m, st)})", 0.0
     if not m.get("monitored"):
         return "excluded", "non surveillé", 0.0
     if not (m.get("hasFile") and f.get("size")):
@@ -154,8 +143,6 @@ def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float]
     files, total = stats.get("episodeFileCount") or 0, stats.get("episodeCount") or 0
     if f"series:{s.get('id')}" in st.get("excluded", {}):
         return "excluded", "exclu à la main (série entière)", 0.0
-    if slim_ignored(s, st):
-        return "excluded", f"exclu par étiquette ({slim_ignored(s, st)})", 0.0
     if not s.get("monitored"):
         return "excluded", "série non surveillée", 0.0
     if not runtime:

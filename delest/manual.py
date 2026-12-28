@@ -7,7 +7,7 @@ from typing import Dict, Optional, Tuple
 
 from . import common
 from .common import log
-from .engine import _slim_take, _slim_title_releases, slim_ignored_tags, slim_sonarr_v5
+from .engine import _slim_take, _slim_title_releases, slim_sonarr_v5
 from .importer import slim_forget
 from .longcuts import long_chosen, long_note
 from .rules import (_slim_poster, slim_explain, slim_floors, slim_movie_status,
@@ -193,7 +193,6 @@ def _status_now(kind: str, id_: int, season: Optional[int], st: Dict,
     if not (target[1] and target[2]):
         raise ValueError(f"{target[0]} n'est pas configuré")
     floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
-    st = {**st, "ignored_tags": slim_ignored_tags(target)}
     if kind == "movie":
         m = common.arr_api(target, "get", f"/api/v3/movie/{id_}") or {}
         if not m.get("id"):

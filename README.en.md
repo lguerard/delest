@@ -148,14 +148,6 @@ titles Délest could lighten and their average saving. In the settings, each
 size limit says what it would change: titles already checked that would have a
 light enough release, or those that would leave the queue.
 
-**Exclude from Radarr or Sonarr**: a movie or series tagged `delest-ignore` is
-never checked nor replaced, and its longer cuts are not pointed out. It shows
-under "Exclus"; remove the tag to restore it. Searching by hand still works.
-
-**Sort and filter**: the lists of checked, queued and excluded titles can be
-sorted (size, weight, last check, space saved) and filtered (movies' resolution,
-size, releases already rejected). The queue's own order does not change.
-
 **Pause and check now**: "Pause" stops the automatic checks, across
 restarts too; replacements in flight still arrive and searching by hand still
 works. "Vérifier maintenant" checks the next title at once (at least two
@@ -232,10 +224,6 @@ pace and exclusions, longer cuts and unmanaged folders (⋮ menu). Android 8 or 
    [Releases](https://github.com/lguerard/delest/releases) (tags `app-v…`)
    and install it (allow unknown sources).
 2. Enter the page's address, e.g. `192.168.1.10:8098`.
-3. For the widget: long press on the home screen, "Widgets", "Délest". It shows
-   the space saved, the replacements in flight and the progress, updated about
-   every 30 minutes and each time the app opens. Away from the server's
-   network, it keeps the last figures and their date.
 
 It talks to the page's API: same local network, or Tailscale. No address is
 built into the app, and the page must still never be exposed to the
@@ -284,7 +272,6 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | delay before checking a title without a result again |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | a season that ended more recently waits |
 | `DELEST_MAX_PENDING` | `3` | replacements in flight, at most (set from the page too, 1 to 10) |
-| `DELEST_IGNORE_TAG` | `delest-ignore` | Radarr/Sonarr tag of the titles to leave alone (several: comma separated); empty = none |
 | `DELEST_LOW_SPACE_GB` | `100` | below this free space, the largest titles go first; `0` = never |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | separate search for longer cuts: one movie per interval; `0` = never (settable on the page, 30 to 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |

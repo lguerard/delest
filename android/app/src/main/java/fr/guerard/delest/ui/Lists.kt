@@ -61,9 +61,9 @@ private val LIST_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp,
 
 @Composable
 fun CheckedTab(d: Overview, filter: Filter, now: Double, onExclude: (Item, Boolean) -> Unit) {
-    val list = filter.apply(d.checked, d).take(400)
+    val list = d.checked.filter(filter::matches).take(400)
     LazyColumn(contentPadding = LIST_PADDING, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (list.isEmpty()) item { Empty(R.drawable.ic_inbox, if (filter.narrow) NO_MATCH else "Aucun titre vérifié pour l'instant.") }
+        if (list.isEmpty()) item { Empty(R.drawable.ic_inbox, "Aucun titre vérifié pour l'instant.") }
         items(list, key = { "c:" + it.key }) { CheckedCard(it, d, now, onExclude) }
     }
 }
@@ -167,7 +167,7 @@ fun QueueTab(d: Overview, filter: Filter, now: Double, onExclude: (Item, Boolean
     LazyColumn(contentPadding = LIST_PADDING, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((k, name) in listOf("movie" to "Films", "season" to "Saisons")) {
             if (filter.kind.isNotEmpty() && filter.kind != k) continue
-            val q = filter.apply(all.filter { it.kind == k }.sortedBy { it.rank ?: Int.MAX_VALUE }, d).take(300)
+            val q = all.filter { it.kind == k && filter.matches(it) }.sortedBy { it.rank ?: Int.MAX_VALUE }.take(300)
             item(key = "h:$k") {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
@@ -181,7 +181,7 @@ fun QueueTab(d: Overview, filter: Filter, now: Double, onExclude: (Item, Boolean
                 }
             }
             if (q.isEmpty()) item(key = "e:$k") {
-                Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) { Empty(R.drawable.ic_check, if (filter.narrow) NO_MATCH else "Rien à vérifier.") }
+                Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) { Empty(R.drawable.ic_check, "Rien à vérifier.") }
             }
             items(q, key = { "q:" + it.key }) { r -> QueueRow(r, maxW, now, onExclude) }
         }
@@ -237,7 +237,6 @@ private fun QueueRow(r: Item, maxW: Double, now: Double, onExclude: (Item, Boole
 
 // ---------------------------------------------------------------- Exclus
 
-private const val NO_MATCH = "Aucun titre avec ces filtres."
 private val GROUPS = mapOf(
     "checked" to "Vérifiés récemment (revus après le délai)",
     "failed" to "Mis de côté 24 h (échec ou release écartée)",
@@ -248,11 +247,12 @@ private val PAREN_DETAIL = Regex("""\(([^)]*)\)$""")
 
 @Composable
 fun ExcludedTab(d: Overview, filter: Filter, now: Double, onExclude: (Item, Boolean) -> Unit) {
-    val groups = filter.apply(d.rows.filter { it.status in listOf("excluded", "checked", "failed", "pending") }.sortedBy { it.label.lowercase() }, d)
+    val groups = d.rows
+        .filter { it.status in listOf("excluded", "checked", "failed", "pending") && filter.matches(it) }
         .groupBy { if (it.status == "excluded") (it.reason ?: "").replace(PAREN_TAIL, "") else GROUPS[it.status] ?: "" }
         .entries.sortedByDescending { it.value.size }
     LazyColumn(contentPadding = LIST_PADDING, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (groups.isEmpty()) item { Empty(R.drawable.ic_check, if (filter.narrow) NO_MATCH else "Rien d'exclu.") }
+        if (groups.isEmpty()) item { Empty(R.drawable.ic_check, "Rien d'exclu.") }
         items(groups, key = { "g:" + it.key }) { (name, rows) -> ExcludedGroup(name, rows, d, now, onExclude) }
     }
 }
@@ -280,7 +280,7 @@ private fun ExcludedGroup(name: String, rows: List<Item>, d: Overview, now: Doub
         }
         AnimatedVisibility(open) {
             Column(Modifier.padding(bottom = 8.dp)) {
-                rows.take(500).forEachIndexed { i, r ->
+                rows.sortedBy { it.label.lowercase() }.take(500).forEachIndexed { i, r ->
                     if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     val detail = when {
                         r.status == "excluded" -> PAREN_DETAIL.find(r.reason ?: "")?.groupValues?.get(1) ?: ""

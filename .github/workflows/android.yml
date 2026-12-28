@@ -53,16 +53,6 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Captures
-        if: github.event_name == 'pull_request'
-        run: |
-          chmod +x gradlew
-          t() { ./gradlew testDebugUnitTest --no-daemon; }
-          t || { sleep 45; t; } || { python3 -c "
-          import re,glob
-          for f in glob.glob('app/build/test-results/**/*.xml',recursive=True): print(open(f).read()[:9000])"; exit 1; }
-          for f in app/build/cap/*.jpg; do echo "CAP $(basename $f .jpg)"; base64 -w 4000 $f; echo CAPEND; done
-
       - name: Build
         env:
           CODE: ${{ steps.v.outputs.code }}

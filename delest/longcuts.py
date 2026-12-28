@@ -8,9 +8,9 @@ from typing import Dict, Optional, Tuple
 
 from . import common, state
 from .common import fmt_size, log, notify
-from .engine import _slim_title_releases, slim_ignored_tags, slim_indexer_trouble
+from .engine import _slim_title_releases, slim_indexer_trouble
 from .rules import (slim_current_cut, slim_floors, slim_long_have, slim_long_rows,
-                    slim_ignored, slim_movie_status, slim_new_kinds, _slim_poster)
+                    slim_movie_status, slim_new_kinds, _slim_poster)
 from .state import (_SLIM_LOCK, load_slim_state, slim_record, _slim_paused_since, _slim_ui_cache,
                     SLIM_MAX_PAUSE_HOURS)
 
@@ -144,7 +144,7 @@ def long_wanted(m: Dict, st: Dict, hidden) -> bool:
     son fichier, dont la version est connue, ni exclu ni masqué à la main."""
     key, f = f"movie:{m.get('id')}", m.get("movieFile") or {}
     return bool(m.get("monitored") and m.get("hasFile") and f.get("size")
-                and key not in st.get("excluded", {}) and key not in hidden and not slim_ignored(m, st)
+                and key not in st.get("excluded", {}) and key not in hidden
                 and slim_long_have([f], m.get("runtime") or None) is not None)
 
 
@@ -190,7 +190,6 @@ def long_tick(now: Optional[float] = None) -> Optional[str]:
     floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
     with _SLIM_LOCK:
         st = load_slim_state()
-    st["ignored_tags"] = slim_ignored_tags(target)
     known = {f"movie:{m.get('id')}" for m in movies}
     with _LONG_LOCK:                    # films retirés de Radarr, fichiers remplacés : oubliés
         d = long_load()
