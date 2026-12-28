@@ -20,7 +20,7 @@ from .rules import (
     _resolution, slim_floors, slim_movie_status, _slim_poster,
     slim_queue_order, slim_season_status,
 )
-from . import manual, media
+from . import manual, media, space
 from .engine import (_slim_check_long_scan, _slim_check_max_pending, _slim_check_minutes,
                      _slim_check_ratio, slim_set_interval, slim_set_long_scan, slim_set_max_pending,
                      slim_set_ratio, slim_set_stopped, slim_set_subtitles, slim_tick_now, _slim_settings_read, slim_sonarr_v5)
@@ -51,7 +51,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         st = load_slim_state()
     with _SLIM_HIST_LOCK:
         hist = load_slim_history()
-    rows, errors, movies = [], {}, []
+    rows, errors, movies, disks, low = [], {}, [], [], {}
     for kind, target in (("movie", common.RADARR), ("season", common.SONARR)):
         if not (target[1] and target[2]):
             continue
@@ -86,9 +86,16 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
                                      "slug": se.get("titleSlug"), "poster": _slim_poster(se)})
         except Exception as exc:
             errors[target[0]] = str(exc)
+            continue
+        try:
+            found = space.roots(target)
+            disks += found
+            low[kind] = space.is_low(found)
+        except Exception as exc:         # la place seule manquera
+            log(f"slim: {target[0]} free space unreadable ({exc})")
     for kind in ("movie", "season"):
         queue = sorted((r for r in rows if r["kind"] == kind and r["status"] == "candidate"),
-                       key=lambda r: slim_queue_order(r["key"], r["weight"], st))
+                       key=lambda r: slim_queue_order(r["key"], r["weight"], {**st, "by_size": low.get(kind)}, r["size"]))
         for i, r in enumerate(queue, 1):
             r["rank"] = i
             r["soon"] = r["key"] in st.get("soon", {})
@@ -96,6 +103,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         r["checked_at"] = st["checked"].get(r["key"])
         r["hand_excluded"] = r["exclude_key"] in st["excluded"]
         r["rejected"] = len(st.get("rejected", {}).get(r["key"]) or [])
+    gains = slim_gains()
     data = {
         "generated": now, "version": version,
         "settings": {"enabled": state.SLIM_ENABLED, "ratio": state.SLIM_RATIO,
@@ -127,7 +135,10 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "rows": rows,
         "titles": hist["titles"],
         "events": hist["events"],
-        "gains": slim_gains(),
+        "gains": gains,
+        "disks": space.merge_disks(disks), "low_space": any(low.values()),
+        "potential": space.potential(rows, hist["titles"], gains, st["checked"]),
+        "ratio_preview": space.ratio_preview(rows, hist["titles"]),
         "unmanaged": unmanaged_overview(),
         "long": {**long_overview(movies, st, now),
                  "scan_overridden": "long_scan_min" in _settings_saved()},

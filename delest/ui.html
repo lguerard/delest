@@ -92,6 +92,8 @@ body.has-bar main { padding-bottom: 120px; }
 #banners:not(:empty) { margin-bottom: 24px; }
 .board { display: grid; gap: 24px; }
 .col { display: contents; }
+/* Une seule colonne : ce qui se passe maintenant avant ce qui est fait. */
+#lately, #best, #rules { order: 1; }
 .box { border-radius: 24px; padding: 24px 16px 8px; }
 .box h2 { font: 600 var(--t2)/24px "Sofia Sans", sans-serif; }
 .boxhead { display: flex; align-items: flex-start; gap: 16px; }
@@ -338,12 +340,15 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
 <main>
   <div id="banners"></div>
   <div class="board" id="board" hidden>
-    <section class="box glass" id="next"></section>
+    <div class="col">
+      <section class="box glass" id="next"></section>
+      <section class="box glass" id="lately" hidden></section>
+      <section class="box glass" id="best" hidden></section>
+    </div>
     <div class="col">
       <section class="box glass" id="now" hidden></section>
       <section class="box glass" id="longs" hidden></section>
-      <section class="box glass" id="lately" hidden></section>
-      <section class="box glass" id="best" hidden></section>
+      <section class="box glass" id="space" hidden></section>
       <section class="box glass" id="rules"></section>
     </div>
   </div>
@@ -903,9 +908,9 @@ const BAG_X = [696, 744, 856, 904], bags = new Array(4).fill(null);
 const go = (b) => String(Math.round((b || 0) / 1024 ** 3));
 
 function upcoming() {
-  // En tête : les remis à la main, puis les plus lourds par minute.
+  // En tête : les remis à la main, puis les plus lourds par minute (les plus gros si le disque est presque plein).
   return data.rows.filter((r) => r.status === "candidate")
-    .sort((a, b) => (b.soon ? 1 : 0) - (a.soon ? 1 : 0) || (b.weight || 0) - (a.weight || 0));
+    .sort((a, b) => (b.soon ? 1 : 0) - (a.soon ? 1 : 0) || (data.low_space ? (b.size || 0) - (a.size || 0) : (b.weight || 0) - (a.weight || 0)));
 }
 function drawScene(todo, done) {
   const f = done / Math.max(1, done + todo.length), at = Math.min(SKY.length - 1.001, f * (SKY.length - 1)), i = Math.floor(at);
@@ -997,6 +1002,15 @@ function renderTop() {
   $("longs").replaceChildren(boxHead("Versions longues", "À prendre seulement si tu veux.", "long"), ...longs.slice(0, 3).map((it) =>
     lineRow(known(it), [[...new Set(it.rows.flatMap((r) => r.long || []))].join(", ")],
       h("button", { class: "btn soft", type: "button", onclick: () => openSearch(it.key, it.label, true) }, "Choisir"))));
+
+  // La place : libre aujourd'hui (vue par Radarr et Sonarr), et ce qui devrait encore se libérer.
+  const disks = data.disks || [], left = data.potential;
+  $("space").hidden = !disks.length && !left;
+  $("space").replaceChildren(boxHead("Place sur le serveur", data.low_space ? "Disque presque plein : les titres les plus gros passent d'abord." : ""),
+    ...disks.map((d) => h("div", { class: "line-row" }, h("div", { class: "txt" }, h("b", { text: size(d.free) + " libres" }), h("small", { text: d.paths.join(", ") })),
+      data.low_space && d === disks[0] ? h("span", { class: "end", style: { color: "var(--warn)" }, text: "presque plein" }) : null)),
+    ...(left && left.titles ? [h("div", { class: "line-row" }, h("div", { class: "txt" }, h("b", { text: "Encore environ " + size(left.bytes) + " à gagner" }),
+      h("small", { text: "estimation sur " + left.titles + (left.titles > 1 ? " titres jamais vérifiés" : " titre jamais vérifié") + " : " + left.lightened + " allégés sur " + left.tried + " jusqu'ici" })))] : []));
 
   $("lately").hidden = !imp.length;
   $("lately").replaceChildren(boxHead("Derniers allégés", imp.length ? "−" + pct(avg) + " en moyenne." : "", "checked"), ...(imp.length > 1 ? [sparkline(pts)] : []),
@@ -1121,6 +1135,14 @@ function rhythmCard(s_) {
   return h("div", { class: "card stat" }, h("div", { class: "k" }, icon("pulse"), "Rythme"), sel, h("div", { class: "d" }, note));
 }
 
+// Ce que changerait une autre taille maximale, d'après la file et les dernières vérifications.
+function ratioEffect(p, cur) {
+  const at = (n) => (data.ratio_preview || []).find((x) => x.pct === n), a = at(p), b = at(cur);
+  if (!a || !b || p === cur) return "";
+  if (p > cur) { const n = a.near - b.near; return n > 0 ? " · +" + n + (n > 1 ? " titres, ~" : " titre, ~") + size(a.near_bytes - b.near_bytes) : ""; }
+  const n = b.queue - a.queue;
+  return n > 0 ? " · " + n + (n > 1 ? " titres" : " titre") + " de moins à vérifier" : "";
+}
 function ratioCard(s_) {
   // Taille maximale d'une release, en % de l'actuelle : plus bas = moins de remplacements, plus gros gains.
   const cur = Math.round(s_.ratio * 100), [lo, hi] = s_.ratio_bounds || [20, 90];
@@ -1128,7 +1150,7 @@ function ratioCard(s_) {
     .filter((p) => p >= lo && p <= hi || p === cur).sort((a, b) => a - b);
   const sel = h("select", { "aria-label": "Taille maximale d'une release", id: "ratio",
     onchange: (e) => saveRatio(Number(e.target.value)) },
-    opts.map((p) => h("option", { value: String(p), selected: p === cur ? "selected" : null }, p + " %")));
+    opts.map((p) => h("option", { value: String(p), selected: p === cur ? "selected" : null }, p + " %" + ratioEffect(p, cur))));
   const note = [];
   if (s_.ratio_overridden) note.push("choisi ici (.env : " + Math.round(s_.ratio_env * 100) + " %) · ",
     h("button", { class: "linkbtn", type: "button", onclick: () => saveRatio(null) }, "rétablir"));

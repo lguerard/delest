@@ -105,7 +105,7 @@ fun OverviewTab(
     val s = d.settings
     val status = LocalStatus.current
     // As on the page: first those put back by hand, then the heaviest per minute.
-    val todo = remember(d) { d.queue.sortedWith(compareByDescending<Item> { it.soon }.thenByDescending { it.weight }) }
+    val todo = remember(d) { d.queue.sortedWith(compareByDescending<Item> { it.soon }.thenByDescending { if (d.lowSpace) it.size else it.weight }) }
     val progress = d.rows.count { it.status == "checked" }.let { it.toFloat() / maxOf(1, it + todo.size) }
     LazyColumn(
         modifier = Modifier.background(lightAt(progress).page),
@@ -165,9 +165,18 @@ fun OverviewTab(
         val cards = buildList<@Composable (Modifier) -> Unit> {
             add { m -> NextCheckCard(d, now, m) }
             if (g != null && g.enabled) add { m -> GuardCard(g, now, m) }
+            if (d.disks.isNotEmpty()) add { m -> SpaceCard(d, m) }
+            d.potential?.takeIf { it.titles > 0 }?.let { p ->
+                add { m ->
+                    StatCard(
+                        "Encore à gagner", R.drawable.ic_trend_down, "~" + bytes(p.bytes),
+                        "estimation sur ${p.titles} titre(s) jamais vérifié(s) : ${p.lightened} allégés sur ${p.tried} jusqu'ici", m,
+                    )
+                }
+            }
             add { m -> RhythmCard(s, onInterval, m) }
             add { m -> SubsCard(s, onSubtitles, m) }
-            add { m -> RatioCard(s, onRatio, m) }
+            add { m -> RatioCard(d, onRatio, m) }
             add { m -> ToCheckCard(d, m) }
             add { m -> PendingCountCard(d, onMaxPending, m) }
             add { m ->
@@ -479,6 +488,19 @@ private fun NextCheckCard(d: Overview, now: Double, modifier: Modifier) {
     }
 }
 
+/** Free space on the library's disks, as Radarr and Sonarr see it. */
+@Composable
+private fun SpaceCard(d: Overview, modifier: Modifier) {
+    val tight = d.disks.first()
+    StatCard(
+        "Serveur", R.drawable.ic_server, bytes(tight.free) + " libres",
+        if (d.lowSpace) "presque plein : les titres les plus gros passent d'abord" else tight.paths.joinToString(", "),
+        modifier, if (d.lowSpace) LocalStatus.current.warn else LocalStatus.current.ok,
+    ) {
+        d.disks.drop(1).take(3).forEach { Meta(bytes(it.free) + " libres : " + it.paths.joinToString(", ")) }
+    }
+}
+
 /** The seedbox's guard (seedbox-guard): space on the tightest disk, what waits for space. */
 @Composable
 private fun GuardCard(g: Guard, now: Double, modifier: Modifier) {
@@ -571,7 +593,8 @@ private fun RhythmCard(s: Settings, onInterval: (Double?) -> Unit, modifier: Mod
 
 /** Largest release kept, in % of the current size (lower: fewer replacements, bigger gains). */
 @Composable
-private fun RatioCard(s: Settings, onRatio: (Int?) -> Unit, modifier: Modifier) {
+private fun RatioCard(d: Overview, onRatio: (Int?) -> Unit, modifier: Modifier) {
+    val s = d.settings
     var open by remember { mutableStateOf(false) }
     val cur = Math.round(s.ratio * 100).toInt()
     val opts = (listOf(30, 40, 50, 55, 60, 65, 70, 75, 80).filter { it in s.ratioLo..s.ratioHi } + cur).distinct().sorted()
@@ -595,7 +618,7 @@ private fun RatioCard(s: Settings, onRatio: (Int?) -> Unit, modifier: Modifier) 
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 opts.forEach { p ->
                     DropdownMenuItem(
-                        text = { Text("$p %", fontWeight = if (p == cur) FontWeight.Bold else FontWeight.Normal) },
+                        text = { Text("$p %" + d.ratioEffect(p), fontWeight = if (p == cur) FontWeight.Bold else FontWeight.Normal) },
                         onClick = { open = false; if (p != cur) onRatio(p) },
                         trailingIcon = { if (p == cur) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
                     )

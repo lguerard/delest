@@ -151,6 +151,13 @@ prochain tour de son genre, avec ses règles habituelles. Il peut aussi
 retenter les releases déjà écartées pour leurs langues (après avoir assoupli
 les sous-titres exigés, par exemple), revérifiées à l'import.
 
+**Place sur le serveur** : la place libre vue par Radarr et Sonarr (un disque
+partagé compte une fois) et une estimation de ce qui reste à gagner, d'après la
+part des titres vérifiés que Délest a pu alléger et leur gain moyen. Dans les
+réglages, chaque taille maximale dit ce qu'elle changerait : les titres déjà
+vérifiés qui auraient une release assez légère, ou ceux qui sortiraient de la
+file.
+
 **Pause et vérification immédiate** : « Pause » arrête les
 vérifications automatiques, même après un redémarrage ; ce qui est en cours
 arrive quand même, et la recherche à la main reste possible. « Vérifier
@@ -283,6 +290,7 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
 | `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus (réglable dans la page, 1 à 10) |
+| `DELEST_LOW_SPACE_GB` | `100` | sous cette place libre, les titres les plus gros passent d'abord ; `0` = jamais |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | recherche à part des versions longues : un film par intervalle ; `0` = jamais (réglable dans la page, 30 à 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |
 | `DELEST_PORT` | `8098` | la page ; `0` = pas de page |
@@ -311,6 +319,7 @@ services:
 | `manual` | recherche lancée à la main, release choisie |
 | `importer` | imports (hook, file d'attente), reprise d'un ancien état |
 | `hooks` | serveur du hook, état de seedbox-guard reçu |
+| `space` | place libre, place encore à gagner, effet d'une autre taille maximale |
 | `web` | la page et son API (`ui.html`) |
 | `cli` | boucle principale, ligne de commande |
 | `tests` | selftest |

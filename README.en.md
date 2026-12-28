@@ -142,6 +142,12 @@ with its usual rules. It can also retry the releases already rejected for
 their languages (after relaxing the subtitles required, say), checked again
 on import.
 
+**Space on the server**: the free space Radarr and Sonarr see (a shared disk
+counts once) and an estimate of what is left to gain, from the share of checked
+titles Délest could lighten and their average saving. In the settings, each
+size limit says what it would change: titles already checked that would have a
+light enough release, or those that would leave the queue.
+
 **Pause and check now**: "Pause" stops the automatic checks, across
 restarts too; replacements in flight still arrive and searching by hand still
 works. "Vérifier maintenant" checks the next title at once (at least two
@@ -266,6 +272,7 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | delay before checking a title without a result again |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | a season that ended more recently waits |
 | `DELEST_MAX_PENDING` | `3` | replacements in flight, at most (set from the page too, 1 to 10) |
+| `DELEST_LOW_SPACE_GB` | `100` | below this free space, the largest titles go first; `0` = never |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | separate search for longer cuts: one movie per interval; `0` = never (settable on the page, 30 to 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |
 | `DELEST_PORT` | `8098` | the page; `0` = no page |
@@ -290,9 +297,11 @@ services:
 | `rules` | which titles to check, which release keeps the same content |
 | `engine` | checking one title: search, grab, alerts, pace |
 | `longcuts` | longer cuts to point out, their separate search |
+| `details` | a title's sheet: the version on the server, its history |
 | `manual` | a search started by hand, the release picked |
 | `importer` | imports (hook, queue), taking over an older state |
 | `hooks` | hook server, seedbox-guard state received |
+| `space` | free space, what is left to gain, effect of another size limit |
 | `web` | the page and its API (`ui.html`) |
 | `cli` | main loop, command line |
 | `tests` | self test |
