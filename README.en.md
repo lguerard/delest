@@ -232,10 +232,6 @@ pace and exclusions, longer cuts and unmanaged folders (⋮ menu). Android 8 or 
    [Releases](https://github.com/lguerard/delest/releases) (tags `app-v…`)
    and install it (allow unknown sources).
 2. Enter the page's address, e.g. `192.168.1.10:8098`.
-3. For the widget: long press on the home screen, "Widgets", "Délest". It shows
-   the space saved, the replacements in flight and the progress, updated about
-   every 30 minutes and each time the app opens. Away from the server's
-   network, it keeps the last figures and their date.
 
 It talks to the page's API: same local network, or Tailscale. No address is
 built into the app, and the page must still never be exposed to the

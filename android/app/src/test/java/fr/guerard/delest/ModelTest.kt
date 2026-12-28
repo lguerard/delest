@@ -1,6 +1,5 @@
 package fr.guerard.delest
 
-import fr.guerard.delest.widget.Figures
 import fr.guerard.delest.ui.Filter
 import fr.guerard.delest.ui.Sort
 import fr.guerard.delest.ui.arrLink
@@ -89,23 +88,5 @@ class ModelTest {
         assertEquals("24", keys(Filter(minGb = 40)))
         assertEquals("3", keys(Filter(rejected = true)))
         assertEquals("4", keys(Filter(query = "séri")))
-    }
-
-    @Test fun widget() {
-        val d = Overview.parse(
-            """{"status":{"stopped_at":12},"pending":[{"key":"movie:1"}],
-            "rows":[{"key":"movie:1","status":"pending"},{"key":"movie:2","status":"checked"},{"key":"movie:3","status":"candidate"},
-            {"key":"movie:4","status":"candidate"},{"key":"movie:5","status":"excluded"}],"gains":[${gain("movie:9", 1, 9, 5)}]}""",
-        )
-        val f = Figures.of(d, 1000.0)
-        assertEquals(4 * GB.toDouble(), f.saved, 1.0)
-        assertEquals("2 titres sur 4", f.progressText)
-        assertEquals("1 remplacement en cours", f.pendingText)
-        assertEquals("En pause", f.stopped)
-        assertEquals(f, Figures.parse(f.json()))
-        assertEquals(null, Figures.parse(null))
-        assertEquals(null, Figures.parse("{"))
-        assertTrue(f.seen(1010.0).startsWith("à "))
-        assertTrue(f.seen(1000.0 + 3 * 86400).startsWith("le "))
     }
 }
