@@ -1522,9 +1522,79 @@ def selftest() -> None:
     _test_public_url()
     _test_pause_and_tick()
     _test_space(G)
+    _test_ignore_tag(G)
     _test_gains(G)
     _test_title_history(G)
     print("selftest OK")
+
+
+def _test_ignore_tag(G) -> None:
+    """Étiquette Radarr/Sonarr : ni vérifié, ni remis en file, ni version longue signalée."""
+    import tempfile
+    from . import engine, longcuts, manual
+
+    saved = (state.SLIM_STATE_FILE, state.SLIM_IGNORE_TAGS, common.RADARR, common.SONARR, common.arr_api,
+             state.SLIM_ENABLED, state._slim_last, state.SLIM_STOPPED, state.SLIM_LOW_SPACE, state._slim_thread)
+
+    def movie(i, tags):
+        return {"id": i, "title": f"Film {i}", "year": 2020, "monitored": True, "hasFile": True, "runtime": 100, "tags": tags,
+                "movieFile": {"id": i, "size": 60 * G, "customFormats": [], "mediaInfo": {"runTime": "1:40:00"},
+                              "quality": {"quality": {"resolution": 2160}}}}
+    movies, down, asked = [movie(1, [7]), movie(2, [3])], [], []
+
+    def arr(target, method, path, **k):
+        asked.append((method, path))
+        if path == "/api/v3/tag":
+            if down:
+                raise RuntimeError("étiquettes illisibles")
+            return [{"id": 3, "label": "autre"}, {"id": 7, "label": "delest-ignore"}]
+        if path == "/api/v3/qualitydefinition":
+            return [{"minSize": 20, "quality": {"resolution": 2160}}]
+        if path == "/api/v3/movie":
+            return movies
+        if path.startswith("/api/v3/movie/"):
+            return movies[int(path.rsplit("/", 1)[1]) - 1]
+        return []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim_state.json"
+            state.SLIM_IGNORE_TAGS, state.SLIM_LOW_SPACE = ["delest-ignore"], 0
+            common.RADARR, common.SONARR, common.arr_api = ("Radarr", "http://r", "k"), ("Sonarr", "", ""), arr
+            state.SLIM_ENABLED, state.SLIM_STOPPED, state._slim_thread = True, None, None
+            o = slim_overview(refresh=True)
+            rows = {r["key"]: r for r in o["rows"]}
+            assert rows["movie:1"]["reason"] == "exclu par étiquette (delest-ignore)" and not rows["movie:1"]["hand_excluded"]
+            assert rows["movie:1"]["status"] == "excluded" and rows["movie:2"]["status"] == "candidate"
+            assert o["long"]["total"] == 1
+            tags = engine.slim_ignored_tags(common.RADARR)
+            assert tags == {7: "delest-ignore"}
+            assert not longcuts.long_wanted(movies[0], {"ignored_tags": tags}, {}) and longcuts.long_wanted(movies[1], {"ignored_tags": tags}, {})
+            season = {"seasonNumber": 1, "monitored": True}
+            assert slim_season_status({"id": 1, "tags": [7]}, season, {"pending": {}, "checked": {}, "ignored_tags": tags},
+                                      {2160: 1}, 0)[1] == "exclu par étiquette (delest-ignore)"
+            try:
+                manual.requeue("movie:1")
+                raise AssertionError("étiqueté")
+            except ValueError as exc:
+                assert "étiquette" in str(exc)
+            # étiquettes illisibles : rien n'est cherché, la page le dit
+            down.append(1)
+            asked.clear()
+            state._slim_last = 0
+            try:
+                slim_tick()
+                raise AssertionError("sans étiquettes")
+            except RuntimeError:
+                pass
+            assert ("get", "/api/v3/release") not in asked and load_slim_state()["checked"] == {}
+            assert "illisibles" in slim_overview(refresh=True)["status"]["errors"]["Radarr"]
+            state.SLIM_IGNORE_TAGS = []                                 # désactivé : pas même demandées
+            asked.clear()
+            assert slim_overview(refresh=True)["rows"][0]["status"] == "candidate" and ("get", "/api/v3/tag") not in asked
+    finally:
+        (state.SLIM_STATE_FILE, state.SLIM_IGNORE_TAGS, common.RADARR, common.SONARR, common.arr_api, state.SLIM_ENABLED,
+         state._slim_last, state.SLIM_STOPPED, state.SLIM_LOW_SPACE, state._slim_thread) = saved
+        state._slim_ui_cache.clear()
 
 
 def _test_space(G) -> None:

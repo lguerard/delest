@@ -36,6 +36,8 @@ SLIM_MAX_PENDING_BOUNDS = (1, 10)        # remplacements en parallèle acceptés
 SLIM_LONG_SCAN = max(0.0, float(env("DELEST_LONG_SCAN_MINUTES", "120") or 0)) * 60
 SLIM_LONG_SCAN_ENV = SLIM_LONG_SCAN
 SLIM_LONG_SCAN_BOUNDS = (30, 1440)
+# Étiquettes Radarr/Sonarr des titres auxquels Délest ne touche jamais.
+SLIM_IGNORE_TAGS = [t.strip().lower() for t in env("DELEST_IGNORE_TAG", "delest-ignore").split(",") if t.strip()]
 # Sous cette place libre (octets, 0 = jamais), les titres qui en libèrent le
 # plus passent d'abord, au lieu des plus lourds par minute.
 SLIM_LOW_SPACE = max(0.0, float(env("DELEST_LOW_SPACE_GB", "100") or 0)) * 1024 ** 3
