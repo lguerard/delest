@@ -158,6 +158,11 @@ réglages, chaque taille maximale dit ce qu'elle changerait : les titres déjà
 vérifiés qui auraient une release assez légère, ou ceux qui sortiraient de la
 file.
 
+**Exclure depuis Radarr ou Sonarr** : un film ou une série qui porte
+l'étiquette `delest-ignore` n'est jamais vérifié ni remplacé, et ses versions
+longues ne sont pas signalées. Il apparaît dans « Exclus » ; pour le rétablir,
+retirer l'étiquette. La recherche à la main reste possible.
+
 **Pause et vérification immédiate** : « Pause » arrête les
 vérifications automatiques, même après un redémarrage ; ce qui est en cours
 arrive quand même, et la recherche à la main reste possible. « Vérifier
@@ -290,6 +295,7 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | délai avant de revoir un titre sans résultat |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | une saison terminée depuis moins longtemps attend |
 | `DELEST_MAX_PENDING` | `3` | remplacements en cours au plus (réglable dans la page, 1 à 10) |
+| `DELEST_IGNORE_TAG` | `delest-ignore` | étiquette Radarr/Sonarr des titres à laisser tranquilles (plusieurs : séparées par des virgules) ; vide = aucune |
 | `DELEST_LOW_SPACE_GB` | `100` | sous cette place libre, les titres les plus gros passent d'abord ; `0` = jamais |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | recherche à part des versions longues : un film par intervalle ; `0` = jamais (réglable dans la page, 30 à 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | importer depuis la file de Radarr/Sonarr |

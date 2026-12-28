@@ -148,6 +148,10 @@ titles Délest could lighten and their average saving. In the settings, each
 size limit says what it would change: titles already checked that would have a
 light enough release, or those that would leave the queue.
 
+**Exclude from Radarr or Sonarr**: a movie or series tagged `delest-ignore` is
+never checked nor replaced, and its longer cuts are not pointed out. It shows
+under "Exclus"; remove the tag to restore it. Searching by hand still works.
+
 **Pause and check now**: "Pause" stops the automatic checks, across
 restarts too; replacements in flight still arrive and searching by hand still
 works. "Vérifier maintenant" checks the next title at once (at least two
@@ -272,6 +276,7 @@ services:
 | `DELEST_RECHECK_DAYS` | `14` | delay before checking a title without a result again |
 | `DELEST_SEASON_MIN_AGE_DAYS` | `14` | a season that ended more recently waits |
 | `DELEST_MAX_PENDING` | `3` | replacements in flight, at most (set from the page too, 1 to 10) |
+| `DELEST_IGNORE_TAG` | `delest-ignore` | Radarr/Sonarr tag of the titles to leave alone (several: comma separated); empty = none |
 | `DELEST_LOW_SPACE_GB` | `100` | below this free space, the largest titles go first; `0` = never |
 | `DELEST_LONG_SCAN_MINUTES` | `120` | separate search for longer cuts: one movie per interval; `0` = never (settable on the page, 30 to 1440) |
 | `DELEST_QUEUE_IMPORT` | `true` | import from the Radarr/Sonarr queue |
