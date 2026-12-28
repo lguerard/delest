@@ -16,7 +16,7 @@ from .state import (
     SLIM_PENDING_DAYS, SLIM_RECHECK_DAYS, slim_record, _slim_ui_cache,
 )
 from .rules import (
-    slim_content, slim_explain, slim_floors, slim_long_have, slim_long_kinds,
+    slim_content, slim_explain, slim_files_seen, slim_floors, slim_long_have, slim_long_kinds,
     slim_mark_rejected, slim_movie_candidates, slim_new_kinds, slim_pick, _slim_poster, slim_season_candidates, slim_why_not,
 )
 
@@ -69,14 +69,16 @@ def _slim_title_releases(target, kind: str, item: Dict, season: Optional[int]):
         files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": item["id"]}) or []
         releases = common.arr_api(target, "get", "/api/v3/release", params={"movieId": item["id"]},
                                   timeout=300) or []
-        return files, releases, content, item.get("runtime") or None, {"id": item["id"], **langs}
+        return files, releases, content, item.get("runtime") or None, {
+            "id": item["id"], "had": slim_files_seen(files), **langs}
     files = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
                                        params={"seriesId": item["id"]}) or []
              if f.get("seasonNumber") == season]
     releases = common.arr_api(target, "get", "/api/v3/release",
                               params={"seriesId": item["id"], "seasonNumber": season},
                               timeout=300) or []
-    return files, releases, content, None, {"id": item["id"], "season": season, **langs}
+    return files, releases, content, None, {"id": item["id"], "season": season,
+                                            "had": slim_files_seen(files), **langs}
 
 
 def _slim_take(target, key: str, meta: Dict, entry: Dict, pick: Dict, now: float,

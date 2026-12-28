@@ -73,6 +73,11 @@ Radarr/Sonarr root folder or in the title's folder), nor, with
 nothing is imported and the replacement stays expected. Importing a library
 file over itself makes the *arr delete it.
 
+**File changed meanwhile**: when Radarr/Sonarr replaced the file while the
+replacement was downloading (a 2160p release that came out, for instance), the
+new file stays; the replacement is given up (log, notification) and the hook
+answers `rejected: true`. For a season, one changed episode is enough.
+
 ## Languages
 
 A release name does not tell everything: before importing, Délest **reads the
