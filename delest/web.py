@@ -119,6 +119,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
                    "next_kind": st["next"], "paused": dict(_slim_paused_since),
                    "alerts": dict(_slim_alerts), "errors": errors,
                    "full": len(st["pending"]) >= state.SLIM_MAX_PENDING},
+        "links": {"movie": common.RADARR_PUBLIC_URL, "season": common.SONARR_PUBLIC_URL},
         "pending": list(st["pending"].values()),
         "rows": rows,
         "titles": hist["titles"],

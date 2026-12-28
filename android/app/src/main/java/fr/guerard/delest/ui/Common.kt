@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -264,8 +265,9 @@ fun PosterImage(item: Item, w: Dp, radius: Dp, onTop: Modifier = Modifier) {
     }
 }
 
-fun arrLink(server: String?, item: Item): String? {
+fun arrLink(server: String?, item: Item, links: Map<String, String>): String? {
     val slug = item.slug ?: return null
+    links[item.kind]?.let { return it + (if (item.kind == "movie") "/movie/" else "/series/") + URLEncoder.encode(slug, "UTF-8").replace("+", "%20") }
     val u = runCatching { URI(server ?: return null) }.getOrNull() ?: return null
     val host = u.host ?: return null
     val (port, path) = if (item.kind == "movie") 7878 to "/movie/" else 8989 to "/series/"
@@ -459,10 +461,10 @@ fun ExcludeButton(item: Item, onExclude: (Item, Boolean) -> Unit, compact: Boole
                 tint = if (back) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        TextButton(onClick = click) {
+        OutlinedButton(onClick = click) {
             Ico(icon, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(label)
+            Text(label.replaceFirstChar { it.uppercase() })
         }
     }
     if (ask) {

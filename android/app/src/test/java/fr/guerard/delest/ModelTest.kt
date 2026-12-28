@@ -1,5 +1,6 @@
 package fr.guerard.delest
 
+import fr.guerard.delest.ui.arrLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,5 +29,14 @@ class ModelTest {
         assertNull(d.gains)
         assertEquals(30 * GB, d.saved, 1.0)
         assertTrue(d.best.isEmpty())
+    }
+
+    @Test fun links() {
+        val film = Item(key = "movie:1", kind = "movie", label = "", slug = "a b")
+        assertEquals("http://nas:7878/movie/a%20b", arrLink("http://nas:8098", film, emptyMap()))
+        val d = Overview.parse("""{"links":{"movie":"https://radarr.example/x","season":""}}""")
+        assertEquals("https://radarr.example/x/movie/a%20b", arrLink("http://nas:8098", film, d.links))
+        assertEquals("http://nas:8989/series/s", arrLink("http://nas:8098", Item(key = "season:1:1", kind = "season", label = "", slug = "s"), d.links))
+        assertTrue(Overview.parse("""{"links":{"movie":"javascript:alert(1)"}}""").links.isEmpty())
     }
 }

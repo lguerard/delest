@@ -78,7 +78,7 @@ fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onE
         poster = s?.poster ?: item.poster?.ifEmpty { null } ?: row?.poster ?: last?.poster,
         slug = s?.slug ?: item.slug ?: row?.slug,
     )
-    val link = arrLink(LocalServer.current, shown)
+    val link = arrLink(LocalServer.current, shown, d.links)
     val uri = LocalUriHandler.current
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
