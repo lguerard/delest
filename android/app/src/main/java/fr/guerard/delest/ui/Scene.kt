@@ -1,5 +1,6 @@
 package fr.guerard.delest.ui
 
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,14 +11,21 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,16 +41,19 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import fr.guerard.delest.Item
 import fr.guerard.delest.R
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 // The page's scene (delest/ui.html), drawn natively: the balloon carries the
 // next four titles, the sky brightens and the hills sink as titles get
@@ -90,7 +101,8 @@ private fun DrawScope.scene(block: DrawScope.() -> Unit) {
 private fun DrawScope.picture(image: ImageBitmap, x: Int, y: Int, w: Int, h: Int, alpha: Float = 1f) =
     drawImage(image, dstOffset = IntOffset(x, y), dstSize = IntSize(w, h), alpha = alpha, filterQuality = FilterQuality.Medium)
 
-private class Bag(val key: String, val size: String) {
+private class Bag(val item: Item, val size: String) {
+    val key get() = item.key
     val fall = Animatable(0f)
     var dropped = false
 }
@@ -123,7 +135,7 @@ fun BalloonScene(next: List<Item>, progress: Float, imported: (String) -> Boolea
             if (free < 0) break
             if (bags.any { it?.key == item.key }) continue
             val gb = (item.size.takeIf { it > 0 } ?: item.before ?: 0.0) / (1024.0 * 1024 * 1024)
-            bags[free] = Bag(item.key, gb.roundToInt().toString())
+            bags[free] = Bag(item, gb.roundToInt().toString())
         }
     }
 
@@ -143,10 +155,12 @@ fun BalloonScene(next: List<Item>, progress: Float, imported: (String) -> Boolea
             drawRect(Brush.verticalGradient(listOf(light.page.copy(alpha = 0f), light.page), startY = size.height * .86f, endY = size.height))
         }
         // The balloon never stops swaying: its own layer spares the sky a redraw.
-        val sway by rememberInfiniteTransition(label = "sway").animateFloat(
+        val context = LocalContext.current
+        val still = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+        // Animations off in the system's settings: upright, not stopped at the end of a swing.
+        val sway by if (still) remember { mutableFloatStateOf(0f) } else rememberInfiniteTransition(label = "sway").animateFloat(
             -.9f, .9f, infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "sway",
         )
-        val context = LocalContext.current
         val pen = remember {
             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = ResourcesCompat.getFont(context, R.font.sofia_sans_extra_condensed_800)
@@ -181,6 +195,21 @@ fun BalloonScene(next: List<Item>, progress: Float, imported: (String) -> Boolea
                         drawContext.canvas.nativeCanvas.drawText(bag.size, x.toFloat(), 510f, pen)
                     }
                 }
+            }
+        }
+        // Each bag opens its title's sheet.
+        val open = LocalDetails.current
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val k = max(maxWidth.value / W, maxHeight.value / H)
+            bags.forEachIndexed { i, bag ->
+                if (bag == null || !bag.item.searchable()) return@forEachIndexed
+                Box(
+                    Modifier
+                        .offset(((maxWidth.value - W * k) / 2 + (BAG_X[i] - 24) * k).dp, (maxHeight.value - (H - 452) * k).dp)
+                        .size((48 * k).dp, (84 * k).dp).clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = "Voir la fiche") { open(bag.item) }
+                        .semantics { contentDescription = "${bag.item.label}, ${bag.size} Go" },
+                )
             }
         }
     }

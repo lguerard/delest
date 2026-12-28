@@ -397,6 +397,8 @@ data class SearchState(
 data class Details(
     val app: String, val slug: String?, val poster: String?, val runtime: Int, val genres: List<String>,
     val overview: String, val facts: List<Pair<String, List<String>>>, val episodes: List<Pair<String, String>>,
+    /** What Délest did with it, latest first; releases rejected after download ([Event.label]: the release). */
+    val history: List<Event> = emptyList(), val rejected: List<Event> = emptyList(),
 ) {
     companion object {
         fun parse(text: String): Details {
@@ -408,6 +410,8 @@ data class Details(
                 overview = o.str("overview") ?: "",
                 facts = rows("facts").map { (it.str("label") ?: "") to it.arr("values").strings() },
                 episodes = rows("episodes").map { (it.str("label") ?: "") to (it.str("text") ?: "") },
+                history = rows("history").map { Event(it.dbl("at"), it.str("result") ?: "", null, null, it.str("text")) },
+                rejected = rows("rejected").map { Event(it.dbl("at"), "rejected", it.str("title"), null, it.str("why")) },
             )
         }
     }

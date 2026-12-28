@@ -65,7 +65,9 @@ svg.i { width: 20px; height: 20px; flex: none; vertical-align: -4px; }
 .fly { will-change: transform; }
 .world { transition: transform 2s cubic-bezier(.4, 0, .2, 1); }
 #day { opacity: 0; transition: opacity 2s; }
-.bag { transition: transform 1.3s cubic-bezier(.5, 0, .9, .6), opacity .3s 1s; }
+.bag { cursor: pointer; transition: transform 1.3s cubic-bezier(.5, 0, .9, .6), opacity .3s 1s; }
+.bag:hover image { filter: brightness(1.12); }
+.bag.gone, .bag.swap { pointer-events: none; }
 .bag.gone { transform: translateY(520px) rotate(16deg); opacity: 0; }
 .bag.swap { opacity: 0; transition: opacity .4s; }
 .bag text { font: 800 20px var(--cond); fill: #2c1b08; }
@@ -384,7 +386,7 @@ const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 function s(tag, attrs, ...kids) {
   const el = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs || {})) typeof v === "function" ? el.addEventListener(k.slice(2), v) : el.setAttribute(k, v);
   for (const kid of kids) el.append(kid);
   return el;
 }
@@ -919,7 +921,8 @@ function drawScene(todo, done) {
     const n = bags.indexOf(null);
     if (n < 0) break;
     if (bags.some((b) => b && b.key === r.key)) continue;
-    const el = s("g", { class: "bag" }, s("image", { href: "img/sac.webp", x: BAG_X[n] - 21, y: 464, width: 42, height: 62 }),
+    const el = s("g", { class: "bag", onclick: () => openInfo(r) }, s("title", {}, r.label + " (" + size(r.size || r.before) + ")"),
+      s("rect", { x: BAG_X[n] - 24, y: 452, width: 48, height: 84, fill: "transparent" }), s("image", { href: "img/sac.webp", x: BAG_X[n] - 21, y: 464, width: 42, height: 62 }),
       s("text", { x: BAG_X[n], y: 510, "text-anchor": "middle" }, go(r.size || r.before)));
     $("bags").append(el);
     bags[n] = { key: r.key, el: el };
@@ -1220,10 +1223,23 @@ function renderInfo() {
     if (d.episodes.length) kids.push(moreBox("i:" + it.key, d.episodes.length + " fichier(s), épisode par épisode",
       h("dl", { class: "facts" }, d.episodes.map((e) => h("div", {}, h("dt", { text: e.label }), h("dd", { text: e.text, title: e.name }))))));
   }
-  const delest = [where ? ["État", [where]] : null, last ? ["Dernier essai", [last]] : null].filter(Boolean);
+  // Ce que Délest accepterait : utile tant que le titre reste à alléger.
+  const lim = data.settings.ratio, aim = row.size && ["candidate", "checked", "failed"].includes(row.status)
+    ? "au plus " + size(row.size * lim) + " (" + pct(lim) + "), soit au moins " + size(row.size * (1 - lim)) + " gagnés" : "";
+  const delest = [where ? ["État", [where]] : null, aim ? ["Taille visée", [aim]] : null, last ? ["Dernier essai", [last]] : null].filter(Boolean);
   if (delest.length) kids.push(h("h3", { style: { marginTop: "24px" }, text: "Dans Délest" }), dl(delest));
+  if (d && (d.rejected || []).length) kids.push(h("h3", { style: { marginTop: "24px" }, text: "Releases écartées" }),
+    h("dl", { class: "facts" }, d.rejected.map((r) => h("div", {}, h("dt", { text: r.at ? ago(r.at) : "date non gardée" }),
+      h("dd", {}, h("div", { class: "release", text: r.title }), h("div", { class: "meta", text: r.why || "langues manquantes (détail non gardé)" }))))));
+  if (d && (d.history || []).length > 1) kids.push(moreBox("h:" + it.key, "Historique (" + d.history.length + ")",
+    h("dl", { class: "facts" }, d.history.map((e) => h("div", {}, h("dt", { text: ago(e.at) }),
+      h("dd", {}, h("div", { text: RESULT[e.result] || e.result }), e.text ? h("div", { class: "meta", text: e.text }) : null))))));
+  if (sheet.note) kids.push(h("div", { class: "banner " + sheet.note[0], style: { marginTop: "16px" } }, icon(sheet.note[0] === "bad" ? "alert" : "check"), h("div", { text: sheet.note[1] })));
   kids.push(h("div", { class: "acts-row" },
     d && d.facts.length ? h("button", { class: "btn", type: "button", onclick: () => openSearch(it.key, it.label) }, icon("search"), "Chercher plus léger") : null,
+    requeueable(row) ? h("button", { class: "btn soft", type: "button", onclick: () => askRequeue(row) }, icon("refresh"), "Remettre en tête") : null,
+    row.exclude_key ? h("button", { class: "btn soft", type: "button", onclick: () => askExclude(row) }, icon(row.hand_excluded ? "undo" : "ban"),
+      row.hand_excluded ? "Rétablir" : row.kind === "movie" ? "Exclure" : "Exclure la série") : null,
     url ? h("a", { class: "btn soft", href: url, target: "_blank", rel: "noopener" }, "Ouvrir dans " + (it.kind === "movie" ? "Radarr" : "Sonarr")) : null));
   return kids;
 }
@@ -1295,11 +1311,13 @@ function renderSheet() {
       "Plutôt laisser Délest choisir ? ", h("button", { class: "linkbtn", type: "button",
         onclick: () => { if (askRequeue(row)) closeSheet(); } }, "remettre en tête de file")));
   }
+  const sheetId = (sheet.info ? "fiche " : "") + sheet.key, old = sheetEl.querySelector(".sheet"), top = old && old.dataset.key === sheetId ? old.scrollTop : 0;
   sheetEl.replaceChildren(h("div", { class: "sheet-bg", onclick: (e) => { if (e.target === e.currentTarget) closeSheet(); } },
-    h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": (sheet.info ? "Fiche : " : "Rechercher ") + sheet.label },
+    h("div", { class: "sheet", "data-key": sheetId, role: "dialog", "aria-modal": "true", "aria-label": (sheet.info ? "Fiche : " : "Rechercher ") + sheet.label },
       h("div", { class: "top" }, h("h2", { text: sheet.label || sheet.key }),
         h("button", { class: "btn soft", type: "button", onclick: closeSheet }, "Fermer")),
       kids)));
+  sheetEl.querySelector(".sheet").scrollTop = top;
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet) closeSheet(); });
 
@@ -1325,6 +1343,11 @@ async function doRequeue(key, retry) {
       " : vérifié au prochain tour.";
     await load(true);
   } catch (e) { msg = "Remise en file refusée : " + e.message; cls = "bad"; }
+  notice(cls, msg);
+}
+// Un retour après une action : dans la fiche si elle est ouverte (elle cache le reste), sinon en haut de la page.
+function notice(cls, msg) {
+  if (sheet && sheet.info) { sheet.note = [cls, msg]; return renderSheet(); }
   $("banners").prepend(h("div", { class: "banner " + cls }, icon(cls === "bad" ? "alert" : "check"), h("div", { text: msg })));
 }
 function requeueButton(r) {
@@ -1346,6 +1369,12 @@ function abandonButton(r) {
     } }, icon("ban"), h("span", { class: "lbl", text: "abandonner" }));
 }
 
+function askExclude(r) {
+  const series = r.exclude_key.startsWith("series:"), back = !!r.hand_excluded;
+  if (!back && !confirm("Exclure " + (series ? "la série « " : "« ") + r.exclude_label +
+    " » de l'allègement ? (rétablissable dans Exclus)")) return;
+  saveExclude(r.exclude_key, !back, r.exclude_label);
+}
 function excludeButton(r) {
   // Exclure un film, ou une série entière (depuis l'une de ses saisons) ;
   // « rétablir » pour ce qui a été exclu à la main.
@@ -1356,10 +1385,7 @@ function excludeButton(r) {
     title: back ? "Vérifier à nouveau ce titre" : series
       ? "Ne plus jamais vérifier aucune saison de cette série" : "Ne plus jamais vérifier ce film",
     onclick: (e) => {
-      e.preventDefault(); e.stopPropagation();
-      if (!back && !confirm("Exclure " + (series ? "la série « " : "« ") + r.exclude_label +
-        " » de l'allègement ? (rétablissable dans Exclus)")) return;
-      saveExclude(r.exclude_key, !back, r.exclude_label);
+      e.preventDefault(); e.stopPropagation(); askExclude(r);
     }, "aria-label": back ? "rétablir" : series ? "exclure la série" : "exclure" },
     icon(back ? "undo" : "ban"), h("span", { class: "lbl", text: back ? "rétablir" : series ? "exclure la série" : "exclure" }));
 }
@@ -1371,8 +1397,7 @@ async function post(url, body, what) {
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
   } catch (e) {
-    $("banners").prepend(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: what + " refusé(e) : " + e.message })));
-    return;
+    return notice("bad", what + " refusé(e) : " + e.message);
   }
   load(true);
 }
@@ -1391,6 +1416,7 @@ async function load(refresh) {
     if (!r.ok) throw new Error(j.error || r.status);
     data = j;
     render();
+    if (refresh && sheet && sheet.info) renderSheet();     // après une action : son nouvel état
   } catch (e) {
     $("banners").replaceChildren(h("div", { class: "banner bad" }, icon("alert"), h("div", { text: "Chargement impossible : " + e.message })));
   } finally {

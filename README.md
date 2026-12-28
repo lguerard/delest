@@ -151,10 +151,12 @@ prochain tour de son genre, avec ses règles habituelles. Il peut aussi
 retenter les releases déjà écartées pour leurs langues (après avoir assoupli
 les sous-titres exigés, par exemple), revérifiées à l'import.
 
-**Fiche d'un titre** : son affiche ou son nom ouvre la version présente sur
+**Fiche d'un titre** : son affiche, son nom ou son sac sous le ballon ouvre la version présente sur
 le serveur, lue dans Radarr/Sonarr : qualité, taille, vidéo (codec, HDR),
 chaque piste audio, sous-titres, version, groupe, fichier ; pour une saison,
-ce qui change d'un épisode à l'autre (« Français (7 sur 9) »).
+ce qui change d'un épisode à l'autre (« Français (7 sur 9) »). Elle dit aussi
+la taille que Délest accepterait, ce qu'il a déjà fait du titre, les releases
+écartées et pourquoi ; et permet de l'exclure ou de le remettre en tête.
 
 **Rechercher à la main** : le bouton « rechercher » d'un titre (vérifiés,
 file d'attente) interroge les indexeurs et liste les releases qui gardent ce

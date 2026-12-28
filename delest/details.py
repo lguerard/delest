@@ -6,6 +6,7 @@ from typing import Dict, Iterable, List, Optional
 
 from . import common
 from .common import fmt_size
+from .state import _SLIM_HIST_LOCK, _SLIM_LOCK, load_slim_history, load_slim_state, slim_gains
 from .manual import parse_key
 from .media import lang_code
 from .rules import _slim_poster
@@ -161,6 +162,27 @@ def episode_row(f: Dict) -> Dict:
     return {"label": label, "text": " · ".join(x for x in text if x and x != "audio "), "name": _name(f)}
 
 
+def title_history(key: str, limit: int = 12) -> Dict:
+    """Ce que Délest a fait de ce titre : ses évènements (le plus récent
+    d'abord) et ses releases écartées après téléchargement, avec la raison.
+
+    Le journal ne garde que les derniers évènements, tous titres confondus :
+    ses remplacements plus anciens viennent du registre des gains.
+    """
+    with _SLIM_HIST_LOCK:
+        events = [e for e in load_slim_history()["events"] if e.get("key") == key]
+    rows = [{"at": e.get("at"), "result": e.get("result"), "text": e.get("text") or ""} for e in events]
+    known = {round(r["at"] or 0) for r in rows if r["result"] == "imported"}
+    rows += [{"at": g.get("at"), "result": "imported", "text": f"{fmt_size(g['before'])} -> {fmt_size(g['after'])}"}
+             for g in slim_gains() if g["key"] == key and round(g.get("at") or 0) not in known]
+    with _SLIM_LOCK:
+        st = load_slim_state()
+    why = st.get("rejected_why", {}).get(key) or {}
+    rejected = [{"title": t, "why": (why.get(t) or {}).get("why") or "", "at": (why.get(t) or {}).get("at")}
+                for t in reversed(st.get("rejected", {}).get(key) or [])]
+    return {"history": sorted(rows, key=lambda r: -(r["at"] or 0))[:limit], "rejected": rejected}
+
+
 def details(key) -> Dict:
     """La fiche d'un film ou d'une saison : le titre, et la version présente sur le serveur.
 
@@ -187,7 +209,7 @@ def details(key) -> Dict:
     out = {"key": key, "kind": kind, "app": target[0], "slug": item.get("titleSlug"), "poster": _slim_poster(item),
            "year": item.get("year") or None, "runtime": item.get("runtime") or None,
            "genres": [str(g) for g in (item.get("genres") or [])[:3]], "overview": str(item.get("overview") or ""),
-           "episodes": []}
+           "episodes": [], **title_history(key)}
     if kind == "movie":
         files = common.arr_api(target, "get", "/api/v3/moviefile", params={"movieId": id_}) or []
         return {**out, "label": f"{item.get('title')} ({item.get('year')})",
