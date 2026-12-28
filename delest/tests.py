@@ -848,6 +848,7 @@ def selftest() -> None:
             st = load_slim_state()
             assert st["pending"] == {} and "movie:1" in st["failed"]
             assert st["rejected"] == {"movie:1": ["Lourd.2020.MULTi.2160p-LITE"]}
+            assert "sous-titres en" in st["rejected_why"]["movie:1"]["Lourd.2020.MULTi.2160p-LITE"]["why"]
             ttl = load_slim_history()["titles"]["movie:1"]
             assert ttl["result"] == "rejected" and "sous-titres en" in ttl["reason"]
             assert slim_import_result("abcd1234", str(t)) == ""    # plus attendu
@@ -1519,6 +1520,7 @@ def selftest() -> None:
     _test_long_cuts(rel, film, full, same, G)
     _test_details(G)
     _test_gains(G)
+    _test_title_history(G)
     print("selftest OK")
 
 
@@ -1567,6 +1569,32 @@ def _test_gains(G) -> None:
             rec("movie:7", {"at": 1000, "result": "imported", "label": "Sept", "before": 9 * G, "after": 3 * G})
             assert [x["key"] for x in state.slim_gains()].count("movie:7") == 1
             assert "movie:1" in [x["key"] for x in state.slim_gains()]
+    finally:
+        state.SLIM_STATE_FILE = saved
+
+
+def _test_title_history(G) -> None:
+    """L'historique d'un titre dans sa fiche : ses évènements, ses gains anciens, ses releases écartées."""
+    import tempfile
+    from . import details as dt
+
+    saved = state.SLIM_STATE_FILE
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim_state.json"
+            state._slim_gains_write([{"key": "movie:1", "at": 50, "before": 90 * G, "after": 40 * G},
+                                     {"key": "movie:2", "at": 60, "before": 9 * G, "after": 4 * G}])
+            state.slim_record("movie:1", {"at": 100, "result": "imported", "before": 40 * G, "after": 10 * G}, "importé")
+            state.slim_record("movie:1", {"at": 200, "result": "nothing", "before": 10 * G}, "rien")
+            state.slim_record("movie:2", {"at": 210, "result": "nothing", "before": 4 * G}, "rien")
+            save_slim_state({**load_slim_state(), "rejected": {"movie:1": ["ancienne", "sans VF"]},
+                             "rejected_why": {"movie:1": {"sans VF": {"why": "audio fr manquant", "at": 150}}}})
+            h = dt.title_history("movie:1")
+            assert [(e["at"], e["result"]) for e in h["history"]] == [(200, "nothing"), (100, "imported"), (50, "imported")]
+            assert h["history"][-1]["text"] == "90.0 Go -> 40.0 Go"
+            assert h["rejected"] == [{"title": "sans VF", "why": "audio fr manquant", "at": 150},
+                                     {"title": "ancienne", "why": "", "at": None}]
+            assert dt.title_history("season:1:1") == {"history": [], "rejected": []}
     finally:
         state.SLIM_STATE_FILE = saved
 

@@ -347,6 +347,11 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
             if entry.get("title") and entry["title"] not in bad:
                 bad.append(entry["title"])
                 del bad[:-SLIM_REJECTED_KEPT]
+            if entry.get("title"):         # pourquoi, pour la fiche du titre
+                why = st.setdefault("rejected_why", {}).setdefault(entry.get("key"), {})
+                why[entry["title"]] = {"why": lost, "at": now}
+                for gone in set(why) - set(bad):
+                    del why[gone]
         save_slim_state(st)
     if lost:
         bazarr.forget(h)

@@ -1,6 +1,7 @@
 package fr.guerard.delest.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.guerard.delest.DelestViewModel
 import fr.guerard.delest.Details
 import fr.guerard.delest.Item
@@ -45,12 +47,14 @@ import fr.guerard.delest.Overview
 import fr.guerard.delest.R
 import fr.guerard.delest.RESULT
 import fr.guerard.delest.ago
+import fr.guerard.delest.bytes
+import fr.guerard.delest.pct
 import kotlinx.coroutines.CancellationException
 
 /** A title's sheet: the version present on the server (quality, tracks, languages), read from Radarr/Sonarr. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onSearch: (Item) -> Unit, onClose: () -> Unit) {
+fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onExclude: (Item, Boolean) -> Unit, onSearch: (Item) -> Unit, onClose: () -> Unit) {
     var sheet by remember(item.key) { mutableStateOf<Details?>(null) }
     var error by remember(item.key) { mutableStateOf<String?>(null) }
     var episodes by remember(item.key) { mutableStateOf(false) }
@@ -63,6 +67,9 @@ fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onS
             error = DelestViewModel.friendly(e)
         }
     }
+    var history by remember(item.key) { mutableStateOf(false) }
+    var requeue by remember(item.key) { mutableStateOf(false) }
+    val ui by vm.state.collectAsStateWithLifecycle()
     val row = d.rows.firstOrNull { it.key == item.key }
     val last = d.titles[item.key]
     val s = sheet
@@ -125,13 +132,36 @@ fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onS
                     val tried = last?.at?.let { at ->
                         (RESULT[last.result] ?: last.result ?: "") + " " + ago(at, now) + (last.reason?.ifEmpty { null }?.let { " : $it" } ?: "")
                     }
+                    // What Délest would accept, as long as the title may still be lightened.
+                    val aim = row?.takeIf { it.size > 0 && it.status in listOf("candidate", "checked", "failed") }?.let {
+                        val lim = d.settings.ratio
+                        "au plus ${bytes(it.size * lim)} (${pct(lim)}), soit au moins ${bytes(it.size * (1 - lim))} gagnés"
+                    }
                     if (state != null || tried != null) {
                         SheetTitle("Dans Délest")
                         state?.let { Fact("État", listOf(it)) }
+                        aim?.let { Fact("Taille visée", listOf(it)) }
                         tried?.let { Fact("Dernier essai", listOf(it)) }
                     }
+                    if (s != null && s.rejected.isNotEmpty()) {
+                        SheetTitle("Releases écartées")
+                        s.rejected.forEach {
+                            Fact(if (it.at == null) "date non gardée" else ago(it.at, now), listOfNotNull(it.label),
+                                it.text ?: "langues manquantes (détail non gardé)")
+                        }
+                    }
+                    if (s != null && s.history.size > 1) {
+                        TextButton(onClick = { history = !history }) {
+                            Text(if (history) "Masquer l'historique" else "Historique (${s.history.size})")
+                        }
+                        if (history) s.history.forEach { Fact(ago(it.at, now), listOf(RESULT[it.result] ?: it.result), it.text) }
+                    }
+                    // The snackbar is under this window: the outcome of an action shows here.
+                    ui.message?.let { Box(Modifier.padding(top = 16.dp)) { Banner(it, LocalStatus.current.info, R.drawable.ic_check) } }
                     FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (s != null && s.facts.isNotEmpty()) Button(onClick = { onSearch(item) }) { Text("Chercher plus léger") }
+                        if (row != null && row.requeueable()) OutlinedButton(onClick = { requeue = true }) { Text("Remettre en tête") }
+                        if (row?.excludeKey != null) ExcludeButton(row, onExclude)
                         if (link != null) OutlinedButton(onClick = { runCatching { uri.openUri(link) } }) {
                             Text("Ouvrir dans ${if (movie) "Radarr" else "Sonarr"}")
                         }
@@ -139,6 +169,7 @@ fun DetailsDialog(item: Item, d: Overview, vm: DelestViewModel, now: Double, onS
                 }
             }
         }
+        if (requeue && row != null) RequeueDialog(row, onClose = { requeue = false })
     }
 }
 
@@ -148,12 +179,13 @@ private fun SheetTitle(text: String) = Text(
 )
 
 @Composable
-private fun Fact(label: String, values: List<String>) {
+private fun Fact(label: String, values: List<String>, note: String? = null) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(label, Modifier.width(104.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             values.forEach { Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
+            if (!note.isNullOrEmpty()) Meta(note)
         }
     }
 }

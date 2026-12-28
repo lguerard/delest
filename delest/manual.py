@@ -247,6 +247,8 @@ def requeue(key: str, retry_rejected: bool = False, now: Optional[float] = None)
             del soon[k]
         soon.setdefault(key, now)
         forgot = len(st.get("rejected", {}).pop(key, None) or []) if retry_rejected else 0
+        if retry_rejected:
+            st.get("rejected_why", {}).pop(key, None)
         save_slim_state(st)
     _slim_ui_cache.clear()
     more = f", {forgot} release(s) écartée(s) retentée(s)" if forgot else ""

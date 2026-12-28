@@ -339,7 +339,7 @@ private fun MainScreen(state: UiState, vm: DelestViewModel) {
                     }
                 }
                 sheetFor?.let { t ->
-                    DetailsDialog(t, d, vm, now, onSearch = { sheetFor = null; searchLong = false; searchFor = it }) { sheetFor = null }
+                    DetailsDialog(t, d, vm, now, vm::exclude, onSearch = { sheetFor = null; searchLong = false; searchFor = it }) { sheetFor = null }
                 }
                 searchFor?.let { SearchDialog(it, vm, d.settings.subtitles, searchLong) { searchFor = null } }
             }

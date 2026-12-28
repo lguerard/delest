@@ -142,9 +142,11 @@ with its usual rules. It can also retry the releases already rejected for
 their languages (after relaxing the subtitles required, say), checked again
 on import.
 
-**A title's sheet**: its poster or name opens the version on the server, read
+**A title's sheet**: its poster, name or bag under the balloon opens the version on the server, read
 from Radarr/Sonarr: quality, size, video (codec, HDR), every audio track,
 subtitles, cut, group, file; for a season, what differs between episodes.
+It also gives the size Délest would accept, what it already did with the title,
+the releases rejected and why; and can exclude it or put it first in line.
 
 **Search by hand**: a title's "rechercher" button (checked titles, queue) asks
 the indexers and lists the releases that keep what the current file has
