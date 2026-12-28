@@ -1,5 +1,7 @@
 package fr.guerard.delest
 
+import fr.guerard.delest.ui.Filter
+import fr.guerard.delest.ui.Sort
 import fr.guerard.delest.ui.arrLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -65,5 +67,26 @@ class ModelTest {
         assertEquals(" · 4 titres de moins à vérifier", d.ratioEffect(50))
         assertEquals("", d.ratioEffect(60))
         assertEquals("", Overview.parse("{}").ratioEffect(70))
+    }
+
+    @Test fun filters() {
+        fun film(i: Int, gb: Int, more: String = "") = """{"key":"movie:$i","label":"Film $i","size":${gb * GB}$more}"""
+        val d = Overview.parse(
+            """{"rows":[${film(1, 30, ""","resolution":2160,"weight":3,"checked_at":50""")},${film(2, 80, ""","resolution":1080,"weight":1""")},
+            ${film(3, 5, ""","resolution":576,"weight":2,"rejected":1,"checked_at":20""")},{"key":"season:4:1","label":"Série","size":${50 * GB}}],
+            "gains":[${gain("movie:3", 1, 9, 5)}]}""",
+        )
+        fun keys(f: Filter) = f.apply(d.rows, d).map { it.key.substringAfter(":").substringBefore(":") }.joinToString("")
+        assertEquals("1234", keys(Filter()))
+        assertEquals("2413", keys(Filter(sort = Sort.SIZE)))
+        assertEquals("1324", keys(Filter(sort = Sort.WEIGHT)))
+        assertEquals("3124", keys(Filter(sort = Sort.OLD)))
+        assertEquals("1324", keys(Filter(sort = Sort.RECENT)))
+        assertEquals("3124", keys(Filter(sort = Sort.GAIN)))
+        assertEquals("1", keys(Filter(resolution = 2160)))
+        assertEquals("3", keys(Filter(resolution = 720)))
+        assertEquals("24", keys(Filter(minGb = 40)))
+        assertEquals("3", keys(Filter(rejected = true)))
+        assertEquals("4", keys(Filter(query = "séri")))
     }
 }

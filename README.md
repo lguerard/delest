@@ -163,6 +163,11 @@ l'étiquette `delest-ignore` n'est jamais vérifié ni remplacé, et ses version
 longues ne sont pas signalées. Il apparaît dans « Exclus » ; pour le rétablir,
 retirer l'étiquette. La recherche à la main reste possible.
 
+**Trier et filtrer** : les listes des titres vérifiés, de la file et des exclus
+se trient (taille, lourdeur, dernière vérification, place gagnée) et se filtrent
+(résolution des films, taille, releases déjà écartées). L'ordre de la file, lui,
+ne change pas.
+
 **Pause et vérification immédiate** : « Pause » arrête les
 vérifications automatiques, même après un redémarrage ; ce qui est en cours
 arrive quand même, et la recherche à la main reste possible. « Vérifier
