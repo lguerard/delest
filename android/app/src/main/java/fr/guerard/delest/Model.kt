@@ -73,7 +73,7 @@ data class Explain(
 data class Item(
     val key: String, val kind: String, val label: String,
     val status: String? = null, val reason: String? = null, val weight: Double = 0.0,
-    val size: Double = 0.0, val slug: String? = null, val poster: String? = null,
+    val size: Double = 0.0, /** Movies only: Sonarr does not say for a season. */ val resolution: Int? = null, val slug: String? = null, val poster: String? = null,
     val rank: Int? = null, val checkedAt: Double? = null, val handExcluded: Boolean = false,
     val excludeKey: String? = null, val excludeLabel: String? = null,
     /** Put first in line by hand; releases rejected after download (languages). */
@@ -352,7 +352,7 @@ data class Overview(
             return Item(
                 key = key, kind = o.str("kind") ?: kindOf(key), label = o.str("label") ?: "",
                 status = o.str("status"), reason = o.str("reason"), weight = o.dbl("weight") ?: 0.0,
-                size = o.dbl("size") ?: 0.0, slug = o.str("slug"), poster = o.str("poster"),
+                size = o.dbl("size") ?: 0.0, resolution = o.dbl("resolution")?.toInt()?.takeIf { it > 0 }, slug = o.str("slug"), poster = o.str("poster"),
                 rank = o.dbl("rank")?.toInt(), checkedAt = o.dbl("checked_at"),
                 handExcluded = o.bool("hand_excluded"), excludeKey = o.str("exclude_key"),
                 excludeLabel = o.str("exclude_label"), soon = o.bool("soon"),

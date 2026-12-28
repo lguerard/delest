@@ -152,6 +152,10 @@ light enough release, or those that would leave the queue.
 never checked nor replaced, and its longer cuts are not pointed out. It shows
 under "Exclus"; remove the tag to restore it. Searching by hand still works.
 
+**Sort and filter**: the lists of checked, queued and excluded titles can be
+sorted (size, weight, last check, space saved) and filtered (movies' resolution,
+size, releases already rejected). The queue's own order does not change.
+
 **Pause and check now**: "Pause" stops the automatic checks, across
 restarts too; replacements in flight still arrive and searching by hand still
 works. "Vérifier maintenant" checks the next title at once (at least two
