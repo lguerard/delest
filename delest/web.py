@@ -23,7 +23,7 @@ from .rules import (
 from . import manual, media, space
 from .engine import (_slim_check_long_scan, _slim_check_max_pending, _slim_check_minutes,
                      _slim_check_ratio, slim_set_interval, slim_set_long_scan, slim_set_max_pending,
-                     slim_set_ratio, slim_set_stopped, slim_set_subtitles, slim_tick_now, _slim_settings_read, slim_sonarr_v5)
+                     slim_ignored_tags, slim_set_ratio, slim_set_stopped, slim_set_subtitles, slim_tick_now, _slim_settings_read, slim_sonarr_v5)
 from .details import details
 from .longcuts import long_hide, long_overview
 from .hooks import guard_feed_snapshot
@@ -52,15 +52,18 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
     with _SLIM_HIST_LOCK:
         hist = load_slim_history()
     rows, errors, movies, disks, low = [], {}, [], [], {}
+    seen = movie_st = st                 # avec les étiquettes à ignorer de chaque *arr
     for kind, target in (("movie", common.RADARR), ("season", common.SONARR)):
         if not (target[1] and target[2]):
             continue
         try:
             floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
+            seen = {**st, "ignored_tags": slim_ignored_tags(target)}
             if kind == "movie":
+                movie_st = seen
                 movies = common.arr_api(target, "get", "/api/v3/movie") or []
                 for m in movies:
-                    status, reason, weight = slim_movie_status(m, st, floors, now)
+                    status, reason, weight = slim_movie_status(m, seen, floors, now)
                     f = m.get("movieFile") or {}
                     rows.append({"key": f"movie:{m.get('id')}", "kind": kind,
                                  "exclude_key": f"movie:{m.get('id')}",
@@ -74,7 +77,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
                 for se in common.arr_api(target, "get", "/api/v3/series") or []:
                     for season in se.get("seasons") or []:
                         n = season.get("seasonNumber") or 0
-                        status, reason, weight = slim_season_status(se, season, st, floors,
+                        status, reason, weight = slim_season_status(se, season, seen, floors,
                                                                     now, anime_ok)
                         rows.append({"key": f"season:{se.get('id')}:{n}", "kind": kind,
                                      "exclude_key": f"series:{se.get('id')}",
@@ -140,7 +143,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "potential": space.potential(rows, hist["titles"], gains, st["checked"]),
         "ratio_preview": space.ratio_preview(rows, hist["titles"]),
         "unmanaged": unmanaged_overview(),
-        "long": {**long_overview(movies, st, now),
+        "long": {**long_overview(movies, movie_st, now),
                  "scan_overridden": "long_scan_min" in _settings_saved()},
     }
     _slim_ui_cache.update(at=now, data=data)

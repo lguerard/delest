@@ -120,6 +120,18 @@ def slim_sonarr_v5(target) -> bool:
         return False
 
 
+def slim_ignored_tags(target) -> Dict[int, str]:
+    """Les étiquettes à ignorer (DELEST_IGNORE_TAG) de cet *arr : id -> nom.
+
+    Une erreur remonte : sans elles, mieux vaut ne rien vérifier que
+    remplacer un titre que l'on voulait garder.
+    """
+    if not state.SLIM_IGNORE_TAGS:
+        return {}
+    return {t["id"]: t["label"] for t in common.arr_api(target, "get", "/api/v3/tag") or []
+            if str(t.get("label") or "").lower() in state.SLIM_IGNORE_TAGS}
+
+
 def slim_indexer_trouble(health) -> str:
     """Pure : message de santé d'un indexeur en panne, ou "" si tout va bien."""
     msgs = [h.get("message") or h.get("source") for h in health or []
@@ -180,6 +192,7 @@ def slim_tick(now: Optional[float] = None) -> None:
                              "indexeurs reviennent (rien n'est marqué vérifié d'ici là).")
             continue
         floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
+        st["ignored_tags"] = slim_ignored_tags(target)
         st["by_size"] = low_space(target)     # st n'est pas réenregistré : relu plus bas
         if kind == "movie":
             cands = slim_movie_candidates(common.arr_api(target, "get", "/api/v3/movie") or [],

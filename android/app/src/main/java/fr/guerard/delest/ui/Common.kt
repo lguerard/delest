@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +20,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import fr.guerard.delest.Explain
 import fr.guerard.delest.Item
+import fr.guerard.delest.Overview
 import fr.guerard.delest.R
 import fr.guerard.delest.bytes
 import fr.guerard.delest.formats
@@ -178,7 +184,44 @@ fun SearchButton(item: Item) {
 }
 
 /** Search and Films/Séries filter, shared by the list tabs. */
-data class Filter(val query: String = "", val kind: String = "") {
+/** How the lists of titles are sorted; [USUAL]: each list's own order. */
+enum class Sort(val label: String) {
+    USUAL("Tri habituel"), SIZE("Plus gros fichiers"), WEIGHT("Plus lourds par minute"),
+    OLD("Vérifiés il y a longtemps"), RECENT("Vérifiés récemment"), GAIN("Plus gros gains"),
+}
+
+data class Filter(
+    val query: String = "", val kind: String = "", val sort: Sort = Sort.USUAL,
+    /** 2160, 1080 or 720 (and below); movies only. */
+    val resolution: Int = 0, val minGb: Int = 0, val rejected: Boolean = false,
+) {
+    /** Narrowed by something else than the kind. */
+    val narrow get() = query.isNotBlank() || resolution > 0 || minGb > 0 || rejected
+    val active get() = sort != Sort.USUAL || resolution > 0 || minGb > 0 || rejected
+
+    /** The titles kept, in the chosen order (or as they came). */
+    fun apply(list: List<Item>, d: Overview): List<Item> {
+        val out = list.filter { i ->
+            val r = i.resolution
+            matches(i) && (resolution == 0 || (r != null && if (resolution == 720) r <= 720 else r == resolution)) &&
+                (minGb == 0 || i.weighs > minGb * 1024.0 * 1024 * 1024) && (!rejected || i.rejected > 0)
+        }
+        return when (sort) {
+            Sort.USUAL -> out
+            Sort.SIZE -> out.sortedByDescending { it.weighs }
+            Sort.WEIGHT -> out.sortedByDescending { it.weight }
+            Sort.OLD -> out.sortedBy { it.seen ?: Double.MAX_VALUE }
+            Sort.RECENT -> out.sortedByDescending { it.seen ?: 0.0 }
+            Sort.GAIN -> {
+                val won = d.lightened.groupBy { it.key }.mapValues { (_, g) -> g.sumOf { it.before!! - it.after!! } }
+                out.sortedByDescending { won[it.key] ?: 0.0 }
+            }
+        }
+    }
+
+    private val Item.weighs get() = if (size > 0) size else before ?: 0.0
+    private val Item.seen get() = checkedAt ?: at
+
     fun matches(label: String, key: String, kind: String): Boolean {
         if (this.kind.isNotEmpty() && kind != this.kind && !key.startsWith(this.kind)) return false
         return query.isBlank() || label.contains(query.trim(), ignoreCase = true)
@@ -486,7 +529,7 @@ fun ExcludeButton(item: Item, onExclude: (Item, Boolean) -> Unit, compact: Boole
 }
 
 @Composable
-fun FilterBar(filter: Filter, onChange: (Filter) -> Unit) {
+fun FilterBar(filter: Filter, titles: Boolean, onChange: (Filter) -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -510,6 +553,46 @@ fun FilterBar(filter: Filter, onChange: (Filter) -> Unit) {
                     selected = filter.kind == k, onClick = { onChange(filter.copy(kind = k)) },
                     shape = SegmentedButtonDefaults.itemShape(index = i, count = kinds.size),
                 ) { Text(name) }
+            }
+        }
+        if (titles) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Pick(Sort.entries.map { it to it.label }, filter.sort, Sort.USUAL) { onChange(filter.copy(sort = it)) }
+            Pick(
+                listOf(0 to "Résolution", 2160 to "Films en 2160p", 1080 to "Films en 1080p", 720 to "Films en 720p ou moins"),
+                filter.resolution, 0,
+            ) { onChange(filter.copy(resolution = it)) }
+            Pick(listOf(0, 10, 20, 40, 60, 100).map { it to if (it == 0) "Taille" else "Plus de $it Go" }, filter.minGb, 0) {
+                onChange(filter.copy(minGb = it))
+            }
+            FilterChip(
+                selected = filter.rejected, onClick = { onChange(filter.copy(rejected = !filter.rejected)) },
+                label = { Text("Déjà écartées") },
+            )
+            if (filter.active) TextButton(onClick = { onChange(Filter(filter.query, filter.kind)) }) { Text("Effacer") }
+        }
+    }
+}
+
+/** A filter chip that opens a menu; highlighted once it is not [usual] any more. */
+@Composable
+private fun <T> Pick(options: List<Pair<T, String>>, value: T, usual: T, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = value != usual, onClick = { open = true },
+            label = { Text(options.first { it.first == value }.second) },
+            trailingIcon = { Ico(R.drawable.ic_chev, Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (v, name) ->
+                DropdownMenuItem(
+                    text = { Text(name, fontWeight = if (v == value) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; onPick(v) },
+                    trailingIcon = { if (v == value) Ico(R.drawable.ic_check, Modifier.size(18.dp)) },
+                )
             }
         }
     }
