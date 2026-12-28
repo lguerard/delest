@@ -7,7 +7,7 @@ from typing import Dict, Optional, Set
 
 from . import bazarr, common, media, state
 from .common import env, fmt_size, log, notify
-from .rules import _runtime_minutes, hours_text
+from .rules import _resolution, _runtime_minutes, hours_text, slim_files_new
 from .state import load_slim_state, save_slim_state, _SLIM_LOCK, slim_record
 
 
@@ -87,6 +87,40 @@ class SlimUnverifiable(RuntimeError):
 _slim_unverifiable_told: Dict[str, float] = {}     # une alerte par titre et par jour
 
 
+def slim_current_files(target, entry: Dict) -> list:
+    """Les fichiers en place du titre (erreurs remontées : rien n'est importé)."""
+    if entry.get("kind") == "movie":
+        return common.arr_api(target, "get", "/api/v3/moviefile",
+                              params={"movieId": entry["id"]}) or []
+    return [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
+                                      params={"seriesId": entry["id"]}) or []
+            if f.get("seasonNumber") == entry.get("season")]
+
+
+def slim_overtaken(target, h: str, entry: Dict) -> bool:
+    """Radarr/Sonarr ont changé le fichier pendant le téléchargement ?
+
+    Le remplacement a été choisi face à l'ancien fichier : l'importer
+    écraserait peut-être une meilleure version (une 2160p par une 1080p), que
+    l'*arr reprendrait aussitôt. Il est abandonné, le nouveau fichier reste.
+    """
+    new = slim_files_new(slim_current_files(target, entry), entry)
+    if not new:
+        return False
+    size = fmt_size(sum(f.get("size") or 0 for f in new))
+    what = (f"nouveau fichier de {size}" if entry.get("kind") == "movie"
+            else f"{len(new)} nouveau(x) fichier(s), {size}")
+    res = max(_resolution(f) for f in new)
+    what += f" en {res}p" if res else ""
+    if not slim_forget(lambda k, _: k == h, f"{target[0]} a changé le fichier entre-temps "
+                       f"({what}) : gardé, remplacement abandonné"):
+        return False                      # déjà traité par l'autre voie
+    notify("slim", "Remplacement abandonné",
+           f"{entry.get('label')}\n{entry.get('title')}\n{target[0]} a changé le fichier entre-temps "
+           f"({what}). Il reste en place.", ("feather",), 2)
+    return True
+
+
 def slim_language_problems(target, entry: Dict, files: list) -> list:
     """Ce que chaque nouveau fichier perd en langues ; vide = rien.
 
@@ -109,13 +143,7 @@ def slim_language_problems(target, entry: Dict, files: list) -> list:
     """
     if not media.SLIM_CHECK_LANGUAGES:
         return []
-    if entry.get("kind") == "movie":
-        current = common.arr_api(target, "get", "/api/v3/moviefile",
-                                 params={"movieId": entry["id"]}) or []
-    else:
-        current = [f for f in common.arr_api(target, "get", "/api/v3/episodefile",
-                                             params={"seriesId": entry["id"]}) or []
-                   if f.get("seasonNumber") == entry.get("season")]
+    current = slim_current_files(target, entry)
     needed = media.slim_langs_needed(current)
     needed["audio"] = media.slim_audio_kept(needed["audio"], entry.get("keep_vf"),
                                             entry.get("original"))
@@ -259,7 +287,8 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
     -------
     str
         « imported » une fois l'import envoyé ; « rejected » quand le
-        téléchargement perdrait une langue (le hook le dit à flood-sync, qui
+        téléchargement perdrait une langue, ou que l'*arr a changé le fichier
+        entre-temps (le hook le dit à flood-sync, qui
         le supprime au lieu de l'importer normalement). Vide quand ce n'est
         pas un remplacement attendu, ou qu'aucun fichier n'y correspond :
         l'import normal reste possible.
@@ -332,6 +361,8 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
                    f"(bibliothèque ?) : jamais importés.\n{unsafe[0]}", ("warning",), 4)
         if not files:
             return ""
+    if slim_overtaken(target, h, entry):
+        return "rejected"
     problems = slim_language_problems(target, entry, files)
     lost = slim_shorter(target, entry, files) or slim_bazarr_subtitles(h, entry, problems)
     # sous-titres manquants que Bazarr a : importé, il les ajoutera

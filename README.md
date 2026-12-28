@@ -75,6 +75,12 @@ est écarté (journal, une alerte par jour) ; Radarr/Sonarr injoignables pour
 le vérifier : rien n'est importé, le remplacement reste attendu. Importer un
 fichier de la bibliothèque sur lui-même le fait supprimer par l'*arr.
 
+**Fichier changé entre-temps** : si Radarr/Sonarr ont remplacé le fichier
+pendant que le remplacement téléchargeait (une 2160p enfin sortie, par
+exemple), le nouveau fichier reste ; le remplacement est abandonné (journal,
+notification), répondu `rejected: true` au hook. Pour une saison, un seul
+épisode changé suffit.
+
 ## Langues
 
 Le nom d'une release ne dit pas tout : avant d'importer, Délest **lit les

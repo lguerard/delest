@@ -900,7 +900,7 @@ def selftest() -> None:
             assert slim_pending_hashes() == ["ABCD1234"]
             # ancien fichier pas encore analysé : rien d'exigé, rien à lire
             common.arr_api = lambda target, method, path, **kw: (
-                [{"size": 1}] if path == "/api/v3/moviefile" else lang_arr(target, method, path, **kw))
+                [{"size": 20 * G}] if path == "/api/v3/moviefile" else lang_arr(target, method, path, **kw))
             assert slim_import_result("abcd1234", str(t)) == "imported"
             # le hook : écarté -> « rejected » (flood-sync le supprime), invérifiable -> 503
             import urllib.request
@@ -1390,9 +1390,9 @@ def selftest() -> None:
                 if path == "/api/v3/qualityprofile/5" else [])
             vo_item = {"id": 9, "qualityProfileId": 5, "originalLanguage": {"id": 21, "name": "Korean"}}
             assert _slim_title_releases(common.RADARR, "movie", vo_item, None)[4] == {
-                "id": 9, "keep_vf": False, "original": "ko"}                 # profil VO
+                "id": 9, "had": [], "keep_vf": False, "original": "ko"}                 # profil VO
             assert _slim_title_releases(common.RADARR, "season", vo_item, 2)[4] == {
-                "id": 9, "season": 2, "keep_vf": False, "original": "ko"}
+                "id": 9, "season": 2, "had": [], "keep_vf": False, "original": "ko"}
             common.arr_api = man_arr
             assert st["rejected"]["movie:1"] == [] and "movie:1" in st["checked"]
             t1 = load_slim_history()["titles"]["movie:1"]
@@ -1525,6 +1525,7 @@ def selftest() -> None:
     _test_ignore_tag(G)
     _test_gains(G)
     _test_title_history(G)
+    _test_overtaken(G)
     print("selftest OK")
 
 
@@ -2085,6 +2086,7 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             assert manual.grab("movie:1", "longue")["tracked"]
             p = list(load_slim_state()["pending"].values())[0]
             assert p["long"] == ["version longue"] and p["keep_vf"] and p["after"] > p["before"]
+            assert p["had"] == [[movies[0]["movieFile"].get("id"), movies[0]["movieFile"]["size"]]]
             o = slim_overview(refresh=True)
             assert o["long"]["items"] == [] and o["titles"]["movie:1"]["long"] == ["version longue"]
             # fichier remplacé : oublié au tour suivant
@@ -2125,4 +2127,90 @@ def _test_long_cuts(rel, film, full, same, G) -> None:
             (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR, common.arr_api,
              longcuts.notify, state.SLIM_LONG_SCAN) = saved
             manual._searches.clear()
+            state._slim_ui_cache.clear()
+
+
+def _test_overtaken(G) -> None:
+    """L'*arr a changé le fichier pendant le téléchargement : le nouveau reste."""
+    import tempfile
+
+    from . import importer, media
+    from .importer import slim_import_result
+    from .rules import slim_files_new, slim_files_seen
+    from .state import load_slim_history
+
+    def f(id_, size, res=1080, season=1):
+        return {"id": id_, "size": size, "seasonNumber": season,
+                "quality": {"quality": {"resolution": res}}}
+    had = {"had": slim_files_seen([f(1, 20 * G), f(2, 21 * G)]), "before": 41 * G}
+    assert slim_files_new([f(1, 20 * G), f(2, 21 * G)], had) == []
+    assert slim_files_new([f(1, 20 * G)], had) == [] == slim_files_new([], had)      # supprimé
+    assert slim_files_new([f(8, 20 * G), f(9, 21 * G)], had) == []                   # relu, autres ids
+    assert slim_files_new([f(1, 19 * G), f(2, 21 * G)], had) == []                   # retouché sur place
+    assert [x["id"] for x in slim_files_new([f(1, 20 * G), f(5, 30 * G)], had)] == [5]
+    # attendu depuis avant cette version : la taille totale
+    old = {"before": 20 * G}
+    assert slim_files_new([f(1, 20 * G)], old) == [] == slim_files_new([], old)
+    assert len(slim_files_new([f(3, 40 * G)], old)) == 1 and slim_files_new([f(3, 40 * G)], {}) == []
+
+    current, sent, told = {}, [], []
+
+    def arr(target, method, path, **kw):
+        if method == "post":
+            sent.append((target[0], kw["json"]))
+        if path in ("/api/v3/moviefile", "/api/v3/episodefile"):
+            if current["files"] is None:
+                raise OSError("arr down")
+            return current["files"]
+        if path == "/api/v3/rootfolder":
+            return [{"path": "/media"}]
+        if path in ("/api/v3/movie/1", "/api/v3/series/7"):
+            return {"path": "/media/Titre"}
+        if path == "/api/v3/manualimport":
+            return [{"path": "/downloads/x/new.mkv", "size": 8 * G, "movie": {"id": 1},
+                     "series": {"id": 7}, "episodes": [{"id": 71}], "seasonNumber": 1}]
+        return None
+    saved = (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
+             common.arr_api, importer.notify, media.SLIM_CHECK_LANGUAGES)
+    movie = {"key": "movie:1", "kind": "movie", "label": "Film (2020)", "id": 1, "since": 1,
+             "before": 20 * G, "after": 8 * G, "title": "Film.1080p-LITE",
+             "had": slim_files_seen([f(1, 20 * G)])}
+    season = {**movie, "key": "season:7:1", "kind": "season", "label": "Serie S01", "id": 7, "season": 1}
+
+    def run(entry, files):
+        current["files"] = files
+        sent.clear()
+        save_slim_state({"checked": {entry["key"]: 5}, "pending": {"AB": dict(entry)},
+                         "next": "movie", "failed": {}})
+        return slim_import_result("ab", "/downloads/x")
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            state.SLIM_ENABLED, state.SLIM_STATE_FILE = True, Path(tmp) / "slim.json"
+            common.RADARR, common.SONARR = ("Radarr", "http://r", "k"), ("Sonarr", "http://s", "k")
+            common.arr_api, media.SLIM_CHECK_LANGUAGES = arr, False
+            importer.notify = lambda *a, **k: told.append(a)
+            # inchangé, ou supprimé : importé comme avant
+            for entry, files in ((movie, [f(1, 20 * G)]), (movie, []), (season, [f(1, 20 * G)]),
+                                 (season, [f(1, 20 * G), f(4, 9 * G, season=2)])):   # une autre saison
+                assert run(entry, files) == "imported" and len(sent) == 1 and not told
+            # une 2160p arrivée entre-temps : elle reste
+            for entry, who in ((movie, "Radarr"), (season, "Sonarr")):
+                told.clear()
+                assert run(entry, [f(9, 45 * G, 2160)]) == "rejected" and not sent
+                st = load_slim_state()
+                assert st["pending"] == {} and st["checked"] == {entry["key"]: 5}
+                assert not st["failed"] and not st.get("rejected")      # la release n'y est pour rien
+                assert len(told) == 1 and who in told[0][2] and "45.0 Go en 2160p" in told[0][2]
+                assert load_slim_history()["titles"][entry["key"]]["result"] == "lost"
+                assert slim_import_result("ab", "/downloads/x") == ""
+            # *arr injoignable : rien d'importé, toujours attendu
+            try:
+                run(movie, None)
+                raise AssertionError("l'erreur doit remonter")
+            except OSError:
+                pass
+            assert not sent and "AB" in load_slim_state()["pending"]
+        finally:
+            (state.SLIM_ENABLED, state.SLIM_STATE_FILE, common.RADARR, common.SONARR,
+             common.arr_api, importer.notify, media.SLIM_CHECK_LANGUAGES) = saved
             state._slim_ui_cache.clear()

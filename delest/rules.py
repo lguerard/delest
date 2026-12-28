@@ -376,6 +376,27 @@ def slim_current_cut(files: list, runtime: Optional[float]) -> str:
     return text
 
 
+def slim_files_seen(files: list) -> list:
+    """Pure : les fichiers en place au moment du choix, [id, taille] chacun."""
+    return [[f.get("id"), f.get("size") or 0] for f in files]
+
+
+def slim_files_new(files: list, entry: Dict) -> list:
+    """Pure : les fichiers en place arrivés depuis que ``entry`` a été choisie.
+
+    Radarr/Sonarr donnent un nouvel id à chaque fichier importé. Le même id
+    ou la même taille : c'est l'ancien (renommé, ou relu après un disque
+    absent). Un fichier supprimé depuis ne compte pas. Choisie par un Délest
+    qui ne notait pas les fichiers : la taille totale seule.
+    """
+    had = entry.get("had")
+    if had is None:
+        total = sum(f.get("size") or 0 for f in files)
+        return list(files) if total and entry.get("before") and total != entry["before"] else []
+    ids, sizes = {i for i, _ in had if i is not None}, {s for _, s in had if s}
+    return [f for f in files if f.get("id") not in ids and (f.get("size") or 0) not in sizes]
+
+
 # Étapes du tri d'une release (_slim_verdict), de la première écartée à la
 # retenue : plus l'étape est haute, plus la release est passée près.
 SLIM_STAGES = {1: "refusée par Radarr/Sonarr", 2: "pas un pack de la saison",
