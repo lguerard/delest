@@ -390,7 +390,7 @@ private fun BestCard(d: Overview) {
                         )
                     }
                     Text(
-                        "−" + bytes(t.before - t.after), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        "−" + bytes(t.before!! - t.after!!), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                         color = LocalStatus.current.ok,
                     )
                 }
