@@ -138,7 +138,12 @@ entière depuis l'une de ses saisons, rétablissables dans « Exclus »).
 En haut, un ballon porte les quatre prochains titres (en Go) : il monte à
 mesure que la vidéothèque est vérifiée, et lâche le sac d'un titre remplacé.
 Le bouton du bas cherche plus léger pour le premier de la file. Les polices
-(Sofia Sans, licence OFL) sont servies par Délest, rien ne vient d'Internet.
+(Sofia Sans, licence OFL) sont servies par Délest ; seules les affiches
+viennent d'Internet (TMDB).
+
+**Place gagnée** : chaque remplacement importé est noté pour de bon dans
+`slim_gains.json`. Le total, la courbe et les plus gros allègements en
+viennent : un titre revu plus tard, ou allégé deux fois, garde ses gains.
 
 **Revérifier** : le bouton « revérifier » d'un titre déjà vérifié (ou « en
 premier » dans la file) le remet en tête de file : Délest le vérifie au

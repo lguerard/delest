@@ -168,7 +168,32 @@ data class Overview(
     val events: List<Event>, val guard: Guard?, val unmanaged: Unmanaged = Unmanaged(),
     /** null: an older server, without this list. */
     val long: LongCuts? = null,
+    /** Every replacement imported, oldest first ([titles] only keeps a title's last result); null: an older server. */
+    val gains: List<Item>? = null,
 ) {
+    /** What was lightened for good: replaced, not a longer cut picked by hand. */
+    val lightened: List<Item> by lazy {
+        (gains ?: titles.values.filter { it.result == "imported" })
+            .filter { it.before != null && it.after != null && it.long.isEmpty() }.sortedBy { it.at ?: 0.0 }
+    }
+
+    val saved: Double get() = lightened.sumOf { it.before!! - it.after!! }
+
+    /** The three that freed the most; empty while « the last ones » already say it all. */
+    val best: List<Item> by lazy {
+        if (lightened.size < 4) emptyList() else lightened.sortedByDescending { it.before!! - it.after!! }.take(3)
+    }
+
+    /** A line of history does not always have its poster: the library's row does. */
+    fun known(t: Item): Item {
+        val row = rows.firstOrNull { it.key == t.key }
+        val old = titles[t.key]
+        return t.copy(
+            label = t.label.ifEmpty { row?.label ?: t.key }, poster = t.poster ?: old?.poster ?: row?.poster,
+            slug = t.slug ?: old?.slug ?: row?.slug,
+        )
+    }
+
     /** The « Vérifiés » list: the history over each row, then rows checked before it existed. */
     val checked: List<Item> by lazy {
         val byKey = rows.associateBy { it.key }
@@ -231,6 +256,7 @@ data class Overview(
                 pending = j.arr("pending").objects().map { item(it, null) },
                 rows = j.arr("rows").objects().map { item(it, null) },
                 titles = titles,
+                gains = j.arr("gains")?.objects()?.map { item(it, null) },
                 events = j.arr("events").objects().map {
                     Event(it.dbl("at"), it.str("result") ?: "", it.str("label"), it.str("key"), it.str("text"))
                 },

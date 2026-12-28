@@ -1,0 +1,32 @@
+package fr.guerard.delest
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val GB = 1024.0 * 1024 * 1024
+
+class ModelTest {
+    private fun gain(key: String, at: Int, before: Int, after: Int, more: String = "") =
+        """{"key":"$key","label":"$key","at":$at,"before":${before * GB},"after":${after * GB}$more}"""
+
+    @Test fun gainsOutliveTheLastResult() {
+        val d = Overview.parse(
+            """{"titles":{"movie:1":{"result":"nothing","before":1}},"rows":[{"key":"movie:1","poster":"https://p/1.jpg"}],
+            "gains":[${gain("movie:1", 1, 80, 30)},${gain("movie:1", 9, 30, 10)},${gain("season:2:1", 5, 60, 20)},
+            ${gain("movie:3", 7, 20, 30, ""","long":["director's cut"]""")},${gain("movie:4", 3, 9, 3)}]}""",
+        )
+        assertEquals(116 * GB, d.saved, 1.0)                       // the longer cut is not a lightening
+        assertEquals(listOf(1.0, 3.0, 5.0, 9.0), d.lightened.map { it.at })
+        assertEquals(listOf("movie:1", "season:2:1", "movie:1"), d.best.map { it.key })
+        assertEquals("https://p/1.jpg", d.known(d.best[0]).poster)
+    }
+
+    @Test fun olderServerWithoutGains() {
+        val d = Overview.parse("""{"titles":{"movie:1":{"result":"imported","before":${50 * GB},"after":${20 * GB}}}}""")
+        assertNull(d.gains)
+        assertEquals(30 * GB, d.saved, 1.0)
+        assertTrue(d.best.isEmpty())
+    }
+}

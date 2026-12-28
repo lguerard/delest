@@ -133,6 +133,9 @@ Settings: the pace, the largest size, the subtitles required, and titles
 excluded by hand (a movie, or a whole series from one of its seasons,
 restorable from "Exclus"). The page is in French.
 
+**Space saved**: every imported replacement is kept for good in
+`slim_gains.json`; the total, the curve and the largest savings come from it.
+
 **Check again**: a checked title's "revérifier" button ("en premier" in the
 queue) puts it first in line: Délest checks it at the next turn of its kind,
 with its usual rules. It can also retry the releases already rejected for

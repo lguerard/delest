@@ -341,6 +341,7 @@ details.group > summary .n { color: var(--muted); font-weight: 400; }
       <section class="box glass" id="now" hidden></section>
       <section class="box glass" id="longs" hidden></section>
       <section class="box glass" id="lately" hidden></section>
+      <section class="box glass" id="best" hidden></section>
       <section class="box glass" id="rules"></section>
     </div>
   </div>
@@ -945,10 +946,15 @@ function showTab(id) {
 }
 const canSearch = (r) => /^(movie:\d+|season:\d+:\d+)$/.test(r.key || "");
 
+// Tous les remplacements importés, une ligne chacun : data.titles n'en garde que
+// le dernier résultat. Une version longue choisie n'est pas un allègement.
+function lightened() {
+  return data.gains.filter((t) => t.before && t.after && !isLong(t)).sort((a, b) => (a.at || 0) - (b.at || 0));
+}
+
 function renderTop() {
   const st_ = data.settings, st = data.status, now = Date.now() / 1000;
-  const titles = Object.values(data.titles);
-  const imp = titles.filter((t) => t.result === "imported" && t.before && t.after && !isLong(t)).sort((a, b) => a.at - b.at);
+  const imp = lightened(), count = new Set(imp.map((t) => t.key)).size;
   const saved = imp.reduce((a, t) => a + (t.before - t.after), 0);
   const avg = imp.length ? 1 - imp.reduce((a, t) => a + t.after, 0) / imp.reduce((a, t) => a + t.before, 0) : 0;
   let cum = 0;
@@ -961,7 +967,7 @@ function renderTop() {
   $("saved").textContent = saved >= 1024 ** 4 ? (saved / 1024 ** 4).toFixed(2).replace(".", ",") + " To"
     : saved >= 1024 ** 3 ? go(saved) + " Go" : size(saved);
   $("savedlabel").textContent = saved ? "gagnés" : "Prêt à alléger";
-  $("savedsub").textContent = saved ? imp.length + (imp.length > 1 ? " titres allégés" : " titre allégé") : "Rien n'a encore été remplacé.";
+  $("savedsub").textContent = saved ? count + (count > 1 ? " titres allégés" : " titre allégé") : "Rien n'a encore été remplacé.";
 
   let next;
   if (!st_.enabled) next = "vérifications arrêtées";
@@ -989,6 +995,11 @@ function renderTop() {
   $("lately").replaceChildren(boxHead("Derniers allégés", imp.length ? "−" + pct(avg) + " en moyenne." : "", "checked"), ...(imp.length > 1 ? [sparkline(pts)] : []),
     ...imp.slice(-3).reverse().map((t) => lineRow(known(t), [size(t.before) + " → " + size(t.after)],
       h("span", { class: "end", text: "−" + pct(1 - t.after / t.before) }))));
+
+  // Le podium n'apprend rien de plus que « Derniers allégés » tant qu'il y en a trois au plus.
+  $("best").hidden = imp.length < 4;
+  $("best").replaceChildren(boxHead("Plus gros allègements", ""), ...[...imp].sort((a, b) => (b.before - b.after) - (a.before - a.after)).slice(0, 3)
+    .map((t) => lineRow(known(t), [size(t.before) + " → " + size(t.after)], h("span", { class: "end", text: "−" + size(t.before - t.after) }))));
 
   const focused = (id) => document.activeElement && document.activeElement.id === id;
   const keep = (id, make) => focused(id) ? $(id).closest(".stat") : make();
