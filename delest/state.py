@@ -181,6 +181,87 @@ def load_slim_history() -> Dict:
     return h
 
 
+# Registre des gains (slim_gains.json) : un remplacement importé par ligne,
+# jamais effacé. ``titles`` ne garde que le DERNIER résultat d'un titre : revu
+# 14 jours plus tard (« rien de plus léger »), son gain y disparaissait.
+_GAIN_TEXT = re.compile(r"\(([\d.]+) (o|Ko|Mo|Go|To) -> ([\d.]+) (o|Ko|Mo|Go|To)\)")
+_UNITS = {u: 1024 ** i for i, u in enumerate(("o", "Ko", "Mo", "Go", "To"))}
+
+
+def _slim_gains_file() -> Path:
+    return SLIM_STATE_FILE.with_name("slim_gains.json")
+
+
+def _gain(key: str, t: Dict) -> Dict:
+    return {"key": key, "label": t.get("label"), "at": t.get("at"), "before": t["before"], "after": t["after"],
+            **({"long": t["long"]} if t.get("long") else {})}
+
+
+def slim_gains_from_history(h: Dict) -> list:
+    """Pure : les gains retrouvés dans un historique d'avant le registre.
+
+    Exacts pour un titre dont le dernier résultat est un import ; sinon lus
+    dans le journal (« 64.0 Go -> 13.0 Go »), à l'arrondi près. Plus lourd
+    qu'avant : une version longue choisie à la main.
+    """
+    out, seen = [], set()
+    for key, t in h["titles"].items():
+        if t.get("result") == "imported" and t.get("before") and t.get("after"):
+            out.append(_gain(key, t))
+            seen.add((key, round(t.get("at") or 0)))
+    for e in h["events"]:
+        if e.get("result") != "imported" or not e.get("key") or (e["key"], round(e.get("at") or 0)) in seen:
+            continue
+        m = _GAIN_TEXT.search(e.get("text") or "")
+        if m:
+            before, after = float(m[1]) * _UNITS[m[2]], float(m[3]) * _UNITS[m[4]]
+            out.append(_gain(e["key"], {**e, "before": before, "after": after,
+                                        "long": ["version longue"] if after >= before else None}))
+    return sorted(out, key=lambda g: g["at"] or 0)
+
+
+def _slim_gains(h: Dict) -> list:
+    """Le registre (verrou de l'historique tenu) ; sans fichier, repris de ``h``."""
+    try:
+        data = json.loads(_slim_gains_file().read_text())
+        if not isinstance(data, list):
+            raise ValueError("liste attendue")
+        return [g for g in data if isinstance(g, dict) and g.get("key") and g.get("before") and g.get("after")]
+    except FileNotFoundError:
+        return slim_gains_from_history(h)
+
+
+def _slim_gains_write(gains: list) -> None:
+    path = _slim_gains_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(gains, ensure_ascii=False, separators=(",", ":")))
+    tmp.replace(path)
+
+
+def slim_gains_init() -> None:
+    """Au démarrage : créer le registre avant que l'historique n'oublie."""
+    try:
+        with _SLIM_HIST_LOCK:
+            if not _slim_gains_file().exists():
+                gains = _slim_gains(load_slim_history())
+                _slim_gains_write(gains)
+                log(f"slim: {len(gains)} past replacement(s) copied to the gains file")
+    except Exception as exc:
+        log(f"slim: gains file not created ({exc})")
+
+
+def slim_gains() -> list:
+    """Tous les remplacements importés, du plus ancien au plus récent."""
+    with _SLIM_HIST_LOCK:
+        h = load_slim_history()
+        try:
+            return _slim_gains(h)
+        except Exception as exc:             # abîmé : jamais réécrit, l'historique en attendant
+            log(f"slim: gains file unreadable ({exc}), using the history")
+            return slim_gains_from_history(h)
+
+
 def slim_record(key: Optional[str], entry: Dict, text: str = "") -> None:
     """Noter un résultat (titre ``key``) ou un évènement (key None) ; jamais bloquant."""
     try:
@@ -196,7 +277,13 @@ def slim_record(key: Optional[str], entry: Dict, text: str = "") -> None:
             path = _slim_history_file()
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
+            t = h["titles"].get(key) or {}
+            new_gain = entry.get("result") == "imported" and t.get("before") and t.get("after")
             tmp.write_text(json.dumps(h, ensure_ascii=False, separators=(",", ":")))
             tmp.replace(path)
+            if new_gain:
+                gains = _slim_gains(h)                     # sans fichier : repris de h, ce gain compris
+                if not (_slim_gains_file().exists() and any(g["key"] == key and g.get("at") == t.get("at") for g in gains)):
+                    _slim_gains_write([g for g in gains if (g["key"], g.get("at")) != (key, t.get("at"))] + [_gain(key, t)])
     except Exception as exc:
         log(f"slim: history not saved ({exc})")

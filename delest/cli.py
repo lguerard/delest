@@ -11,6 +11,7 @@ from .importer import (
     LEGACY_DIR, migrate_legacy, SLIM_QUEUE_IMPORT, slim_queue_imports,
 )
 from .hooks import HOOK_PORT, hook_start
+from .state import slim_gains_init
 from .web import slim_ui_start
 
 
@@ -23,6 +24,7 @@ def main() -> None:
     if copied:
         log(f"delest: state taken over from {LEGACY_DIR}: {', '.join(copied)}")
     slim_settings_load()
+    slim_gains_init()
     apps = ", ".join(t[0] for t in (common.RADARR, common.SONARR) if t[1] and t[2]) or "none"
     log(f"delest: {'on' if state.SLIM_ENABLED else 'off (DELEST_ENABLED=false): page only'}, "
         f"{apps}, one title every {state.SLIM_INTERVAL / 60:g} min, at most {state.SLIM_RATIO:.0%} "

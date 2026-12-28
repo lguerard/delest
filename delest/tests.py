@@ -996,6 +996,7 @@ def selftest() -> None:
                 hist = load_slim_history()
                 assert hist["titles"]["movie:1"]["result"] == "imported"
                 assert hist["titles"]["movie:1"]["bazarr_subs"] == ["en"]
+                assert slim_overview(refresh=True)["gains"][-1]["key"] == "movie:1"
                 assert "sous-titres en à venir par Bazarr" in hist["events"][0]["text"]
                 # 2) Bazarr n'en a pas (sous le score, ou aucun) : écarté comme avant
                 bz_langs = {1: ["fr"]}
@@ -1517,7 +1518,57 @@ def selftest() -> None:
 
     _test_long_cuts(rel, film, full, same, G)
     _test_details(G)
+    _test_gains(G)
     print("selftest OK")
+
+
+def _test_gains(G) -> None:
+    """Le registre des gains : rien n'y disparaît, l'ancien historique est repris."""
+    import tempfile
+
+    saved = state.SLIM_STATE_FILE
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            state.SLIM_STATE_FILE = Path(tmp) / "slim_state.json"
+            rec = state.slim_record
+            # avant le registre : m1 revu depuis (journal seul), m2 encore « importé », m3 en version longue
+            old = {"titles": {"movie:1": {"result": "nothing", "before": 30 * G, "label": "Un"},
+                              "movie:2": {"result": "imported", "at": 200.0, "before": 50 * G, "after": 20 * G, "label": "Deux"}},
+                   "events": [{"at": 300, "key": "movie:3", "label": "Trois", "result": "imported",
+                               "text": "importé, remplace l'ancien fichier (20.0 Go -> 30.0 Go)"},
+                              {"at": 200.2, "key": "movie:2", "label": "Deux", "result": "imported",
+                               "text": "importé, remplace l'ancien fichier (50.0 Go -> 20.0 Go)"},
+                              {"at": 100, "key": "movie:1", "label": "Un", "result": "imported",
+                               "text": "importé, remplace l'ancien fichier (1.5 To -> 30.0 Go) ; sous-titres"},
+                              {"at": 90, "key": "movie:4", "label": "Quatre", "result": "imported", "text": "importé"}]}
+            state._slim_history_file().write_text(json.dumps(old))
+            g = state.slim_gains()
+            assert [x["key"] for x in g] == ["movie:1", "movie:2", "movie:3"]
+            assert g[0]["before"] == 1.5 * 1024 * G and g[0]["after"] == 30 * G and g[2]["long"]
+            assert not state._slim_gains_file().exists()                # la lecture n'écrit rien
+            state.slim_gains_init()
+            assert len(json.loads(state._slim_gains_file().read_text())) == 3
+            # importé, puis revu « rien de plus léger » : le gain reste ; ré-allégé : deux lignes
+            rec("movie:5", {"at": 400, "result": "grabbed", "label": "Cinq", "before": 80 * G, "after": 30 * G})
+            assert len(state.slim_gains()) == 3
+            rec("movie:5", {"at": 500, "result": "imported", "label": "Cinq"})
+            rec("movie:5", {"at": 900, "result": "nothing", "label": "Cinq", "before": 30 * G, "after": None})
+            assert state.slim_gains()[-1] == {"key": "movie:5", "label": "Cinq", "at": 500, "before": 80 * G, "after": 30 * G}
+            rec("movie:5", {"at": 950, "result": "imported", "label": "Cinq", "before": 30 * G, "after": 10 * G})
+            assert [x["at"] for x in state.slim_gains()][-2:] == [500, 950]
+            # illisible : jamais écrasé, l'historique répond
+            state._slim_gains_file().write_text("{abîmé")
+            assert state.slim_gains()
+            rec("movie:6", {"at": 999, "result": "imported", "label": "Six", "before": 9 * G, "after": 3 * G})
+            assert state._slim_gains_file().read_text() == "{abîmé"
+            assert "movie:6" in load_slim_history()["titles"]            # l'historique, lui, est noté
+            state._slim_gains_file().unlink()
+            # premier import sans registre : l'ancien est repris avec
+            rec("movie:7", {"at": 1000, "result": "imported", "label": "Sept", "before": 9 * G, "after": 3 * G})
+            assert [x["key"] for x in state.slim_gains()].count("movie:7") == 1
+            assert "movie:1" in [x["key"] for x in state.slim_gains()]
+    finally:
+        state.SLIM_STATE_FILE = saved
 
 
 def _test_details(G) -> None:

@@ -59,7 +59,7 @@ jobs:
           NAME: ${{ steps.v.outputs.name }}
         run: |
           chmod +x gradlew
-          build() { ./gradlew assembleRelease --no-daemon -PversionCode="$CODE" -PversionName="$NAME"; }
+          build() { ./gradlew testReleaseUnitTest assembleRelease --no-daemon -PversionCode="$CODE" -PversionName="$NAME"; }
           # Maven Central sometimes answers 429: one more try a minute later.
           build || { sleep 60; build; }
           cp app/build/outputs/apk/release/app-release.apk "delest-$NAME.apk"

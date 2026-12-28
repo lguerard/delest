@@ -14,7 +14,7 @@ from .state import (
     SLIM_INTERVAL_ENV, _SLIM_LOCK, _slim_paused_since,
     SLIM_MAX_PENDING_BOUNDS, SLIM_MAX_PENDING_ENV, SLIM_RATIO_BOUNDS, SLIM_RATIO_ENV,
     SLIM_RECHECK_DAYS, SLIM_SCORE_SLACK, SLIM_SEASON_MIN_AGE_DAYS,
-    slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
+    slim_gains, slim_set_excluded, _slim_ui_cache, SLIM_UI_CACHE_SECONDS,
 )
 from .rules import (
     _resolution, slim_floors, slim_movie_status, _slim_poster,
@@ -123,6 +123,7 @@ def slim_overview(now: Optional[float] = None, refresh: bool = False) -> Dict:
         "rows": rows,
         "titles": hist["titles"],
         "events": hist["events"],
+        "gains": slim_gains(),
         "unmanaged": unmanaged_overview(),
         "long": {**long_overview(movies, st, now),
                  "scan_overridden": "long_scan_min" in _settings_saved()},

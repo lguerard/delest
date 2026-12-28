@@ -374,7 +374,8 @@ def slim_import_result(hash_: Optional[str], folder: Optional[str] = None) -> st
         f"({fmt_size(entry.get('before'))} -> {fmt_size(entry.get('after'))})"
         + (f", subtitles {', '.join(by_bazarr)} left to Bazarr" if by_bazarr else ""))
     slim_record(entry.get("key"), {"at": time.time(), "result": "imported",
-                                   "label": entry.get("label"), "bazarr_subs": by_bazarr},
+                                   "label": entry.get("label"), "bazarr_subs": by_bazarr,
+                                   **{k: entry[k] for k in ("before", "after", "long") if entry.get(k)}},
                 f"importé, remplace l'ancien fichier ({fmt_size(entry.get('before'))} -> "
                 f"{fmt_size(entry.get('after'))}){subs_note}")
     return "imported"

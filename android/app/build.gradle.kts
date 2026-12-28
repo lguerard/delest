@@ -63,4 +63,6 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.coil.compose)
     implementation(libs.coroutines.android)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // the real one: Android's is an empty shell in unit tests
 }

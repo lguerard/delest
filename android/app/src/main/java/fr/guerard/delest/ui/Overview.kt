@@ -146,6 +146,7 @@ fun OverviewTab(
             items(recent, key = { "r:" + it.key }) { CheckedCard(it, d, now, onExclude) }
         }
         item { SavedCard(d, now) }
+        if (d.best.isNotEmpty()) item(key = "best") { BestCard(d) }
 
         item(key = "rules:h") { SectionTitle("Réglages", R.drawable.ic_pulse) }
         item { Rules(s) }
@@ -176,16 +177,11 @@ fun OverviewTab(
     }
 }
 
-/** What was lightened for good: replaced, not a longer cut picked by hand. */
-private fun lightened(d: Overview): List<Item> =
-    d.titles.values.filter { it.result == "imported" && it.before != null && it.after != null && it.long.isEmpty() }
-        .sortedBy { it.at ?: 0.0 }
-
 /** The scene, edge to edge up to the status bar, with the space saved so far. */
 @Composable
 private fun Hero(d: Overview, todo: List<Item>, progress: Float, top: Dp) {
-    val imp = remember(d) { lightened(d) }
-    val saved = imp.sumOf { it.before!! - it.after!! }
+    val saved = d.saved
+    val count = remember(d) { d.lightened.distinctBy { it.key }.size }
     val narrow = LocalConfiguration.current.screenWidthDp < 380
     Box(Modifier.bleed(16.dp, overlap = 40.dp).height(464.dp + top)) {
         BalloonScene(d.pending + todo, progress, { d.titles[it]?.result == "imported" }, Modifier.fillMaxSize())
@@ -201,7 +197,7 @@ private fun Hero(d: Overview, todo: List<Item>, progress: Float, top: Dp) {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    if (saved > 0) "${imp.size} titre${if (imp.size > 1) "s allégés" else " allégé"}" else "Rien n'a encore été remplacé.",
+                    if (saved > 0) "$count titre${if (count > 1) "s allégés" else " allégé"}" else "Rien n'a encore été remplacé.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -335,8 +331,8 @@ fun StatCard(
 /** Space saved, replacement after replacement, with its curve. */
 @Composable
 private fun SavedCard(d: Overview, now: Double) {
-    val imp = remember(d) { lightened(d) }
-    val saved = imp.sumOf { it.before!! - it.after!! }
+    val imp = d.lightened
+    val saved = d.saved
     val avg = if (imp.isEmpty()) 0.0 else 1 - imp.sumOf { it.after!! } / imp.sumOf { it.before!! }
     val pts = mutableListOf<Pair<Double, Double>>()
     var cum = 0.0
@@ -365,6 +361,40 @@ private fun SavedCard(d: Overview, now: Double) {
                 style = MaterialTheme.typography.bodyMedium, color = on.copy(alpha = 0.8f),
             )
             if (pts.size >= 2) Sparkline(pts, on, Modifier.fillMaxWidth().height(64.dp).padding(top = 8.dp))
+        }
+    }
+}
+
+/** The replacements that freed the most space. */
+@Composable
+private fun BestCard(d: Overview) {
+    Card(
+        shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Plus gros allègements", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            d.best.forEachIndexed { i, t ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    Modifier.heightIn(min = 64.dp).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    val item = d.known(t)
+                    Poster(item, small = true)
+                    Column(Modifier.weight(1f)) {
+                        TitleText(item)
+                        Text(
+                            bytes(t.before!!) + " → " + bytes(t.after!!), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "−" + bytes(t.before - t.after), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = LocalStatus.current.ok,
+                    )
+                }
+            }
         }
     }
 }
