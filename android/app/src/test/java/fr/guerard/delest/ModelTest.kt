@@ -51,4 +51,19 @@ class ModelTest {
         assertEquals("a1", running.version)
         assertEquals(12.0, Overview.parse("""{"status":{"stopped_at":12}}""").status.stoppedAt!!, 0.0)
     }
+
+    @Test fun space() {
+        val d = Overview.parse(
+            """{"settings":{"ratio":0.6},"disks":[{"free":${412 * GB},"paths":["/films","/series"]}],"low_space":false,
+            "potential":{"bytes":${900 * GB},"titles":12,"lightened":4,"tried":20},
+            "ratio_preview":[{"pct":50,"queue":8,"near":0,"near_bytes":0},{"pct":60,"queue":12,"near":0,"near_bytes":0},
+            {"pct":70,"queue":15,"near":5,"near_bytes":${84 * GB}}]}""",
+        )
+        assertEquals(412 * GB, d.disks.single().free, 1.0)
+        assertEquals(12, d.potential!!.titles)
+        assertEquals(" · +5 titres, ~84,0 Go", d.ratioEffect(70))
+        assertEquals(" · 4 titres de moins à vérifier", d.ratioEffect(50))
+        assertEquals("", d.ratioEffect(60))
+        assertEquals("", Overview.parse("{}").ratioEffect(70))
+    }
 }

@@ -164,6 +164,14 @@ data class LongCuts(
     val lo: Int = 30, val hi: Int = 1440,
 )
 
+data class Disk(val free: Double, val paths: List<String>)
+
+/** What the titles never checked should still free, from the results so far. */
+data class Potential(val bytes: Double, val titles: Int, val lightened: Int, val tried: Int)
+
+/** [queue]: titles heavy enough to be checked; [near]: titles already checked with a release that would then fit. */
+data class RatioEffect(val queue: Int, val near: Int, val nearBytes: Double)
+
 data class Overview(
     val generated: Double?, val settings: Settings, val status: Status,
     val pending: List<Item>, val rows: List<Item>, val titles: Map<String, Item>,
@@ -174,6 +182,12 @@ data class Overview(
     val gains: List<Item>? = null,
     /** The addresses of Radarr (movie) and Sonarr (season) for a browser; empty: same host as Délest, usual ports. */
     val links: Map<String, String> = emptyMap(),
+    /** Free space on each disk of the library, tightest first; [lowSpace]: the largest titles go first. */
+    val disks: List<Disk> = emptyList(), val lowSpace: Boolean = false,
+    /** null: too few results yet to estimate (or an older server). */
+    val potential: Potential? = null,
+    /** What another size limit would change, by percentage. */
+    val ratioPreview: Map<Int, RatioEffect> = emptyMap(),
     /** Changes when there is something new to show; null: an older server. */
     val version: String? = null,
 ) {
@@ -188,6 +202,20 @@ data class Overview(
     /** The three that freed the most; empty while « the last ones » already say it all. */
     val best: List<Item> by lazy {
         if (lightened.size < 4) emptyList() else lightened.sortedByDescending { it.before!! - it.after!! }.take(3)
+    }
+
+    /** « · +5 titres, ~84 Go », « · 12 titres de moins à vérifier », or empty. */
+    fun ratioEffect(pct: Int): String {
+        val cur = Math.round(settings.ratio * 100).toInt()
+        val a = ratioPreview[pct] ?: return ""
+        val b = ratioPreview[cur] ?: return ""
+        val more = a.near - b.near
+        val less = b.queue - a.queue
+        return when {
+            pct > cur && more > 0 -> " · +$more titre${if (more > 1) "s" else ""}, ~" + bytes(a.nearBytes - b.nearBytes)
+            pct < cur && less > 0 -> " · $less titre${if (less > 1) "s" else ""} de moins à vérifier"
+            else -> ""
+        }
     }
 
     /** A line of history does not always have its poster: the library's row does. */
@@ -259,6 +287,14 @@ data class Overview(
                     .associateBy { it.key }
             } ?: emptyMap()
             return Overview(
+                disks = j.arr("disks").objects().map { Disk(it.dbl("free") ?: 0.0, it.arr("paths").strings()) },
+                lowSpace = j.bool("low_space"),
+                potential = j.obj("potential")?.let {
+                    Potential(it.dbl("bytes") ?: 0.0, it.optInt("titles"), it.optInt("lightened"), it.optInt("tried"))
+                },
+                ratioPreview = j.arr("ratio_preview").objects().associate {
+                    it.optInt("pct") to RatioEffect(it.optInt("queue"), it.optInt("near"), it.dbl("near_bytes") ?: 0.0)
+                },
                 version = j.str("version"), generated = j.dbl("generated"), settings = settings, status = status,
                 pending = j.arr("pending").objects().map { item(it, null) },
                 rows = j.arr("rows").objects().map { item(it, null) },

@@ -109,14 +109,16 @@ def slim_movie_candidates(movies: list, st: Dict, floors: Dict[int, float],
         status, _, weight = slim_movie_status(m, st, floors, now)
         if status == "candidate":
             out.append((weight, f"movie:{m.get('id')}", m))
-    return [(k, m) for _, k, m in sorted(out, key=lambda x: slim_queue_order(x[1], x[0], st))]
+    return [(k, m) for _, k, m in sorted(out, key=lambda x: slim_queue_order(
+        x[1], x[0], st, x[2]["movieFile"].get("size") or 0))]
 
 
-def slim_queue_order(key: str, weight: float, st: Dict) -> Tuple:
+def slim_queue_order(key: str, weight: float, st: Dict, size: float = 0) -> Tuple:
     """Pure : clé de tri de la file -- remis en tête à la main (le plus ancien
-    d'abord), puis du plus lourd au plus léger."""
+    d'abord), puis du plus lourd au plus léger ; en octets plutôt qu'en Mo par
+    minute quand le disque est presque plein (``st["by_size"]``)."""
     soon = st.get("soon", {})
-    return (0, soon[key], 0.0) if key in soon else (1, 0.0, -weight)
+    return (0, soon[key], 0.0) if key in soon else (1, 0.0, -(size if st.get("by_size") else weight))
 
 
 def slim_season_status(s: Dict, season: Dict, st: Dict, floors: Dict[int, float],
@@ -187,8 +189,9 @@ def slim_season_candidates(series: list, st: Dict, floors: Dict[int, float],
             status, _, weight = slim_season_status(s, season, st, floors, now, anime_ok)
             if status == "candidate":
                 n = season.get("seasonNumber") or 0
-                out.append((weight, f"season:{s.get('id')}:{n}", s, n))
-    return [(k, s, n) for _, k, s, n in sorted(out, key=lambda x: slim_queue_order(x[1], x[0], st))]
+                out.append((weight, f"season:{s.get('id')}:{n}", s, n,
+                            (season.get("statistics") or {}).get("sizeOnDisk") or 0))
+    return [(k, s, n) for _, k, s, n, _ in sorted(out, key=lambda x: slim_queue_order(x[1], x[0], st, x[4]))]
 
 
 def _slim_rejection_ok(reasons) -> bool:

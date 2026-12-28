@@ -1521,9 +1521,64 @@ def selftest() -> None:
     _test_details(G)
     _test_public_url()
     _test_pause_and_tick()
+    _test_space(G)
     _test_gains(G)
     _test_title_history(G)
     print("selftest OK")
+
+
+def _test_space(G) -> None:
+    """Disques, place encore à gagner, effet d'une autre taille maximale, file par taille."""
+    from . import space
+    from .rules import SLIM_STAGES, slim_queue_order
+
+    assert "légère" in SLIM_STAGES[space.TOO_HEAVY]
+    found = [{"path": "/films", "free": 400 * G}, {"path": "/autre", "free": 900 * G},
+             {"path": "/series", "free": 400 * G + 5e6}]
+    assert space.merge_disks(found) == [{"free": 400 * G, "paths": ["/films", "/series"]},
+                                        {"free": 900 * G, "paths": ["/autre"]}]
+    saved = (state.SLIM_LOW_SPACE, common.arr_api, state.SLIM_RATIO)
+    try:
+        radarr = ("Radarr", "http://r", "k")
+        state.SLIM_LOW_SPACE = 100 * G
+        assert not space.is_low(found) and space.is_low([{"free": 99 * G}]) and not space.is_low([])
+        common.arr_api = lambda *a, **k: [{"path": "/films", "freeSpace": 50 * G, "accessible": True},
+                                          {"path": "/mort", "freeSpace": 0, "accessible": False}, {"path": "/?"}]
+        assert space.roots(radarr) == [{"path": "/films", "free": 50 * G}] and space.low_space(radarr)
+        assert space.roots(("Sonarr", "", "")) == []
+
+        def down(*a, **k):
+            raise RuntimeError("injoignable")
+        common.arr_api = down
+        assert not space.low_space(radarr)                    # illisible : ordre habituel
+        state.SLIM_LOW_SPACE = 0
+        assert not space.is_low([{"free": 0}])
+        assert slim_queue_order("a", 2, {}, 5) > slim_queue_order("b", 3, {}, 1)
+        assert slim_queue_order("a", 2, {"by_size": True}, 5) < slim_queue_order("b", 3, {"by_size": True}, 1)
+        # 4 titres allégés de moitié sur 16 vérifiés : un huitième de la taille des titres jamais vus
+        gains = [{"key": f"movie:{i}", "before": 40 * G, "after": 20 * G} for i in range(4)]
+        gains.append({"key": "movie:99", "before": 20 * G, "after": 40 * G, "long": ["extended"]})
+        checked = {f"movie:{i}": 1 for i in range(16)}
+        rows = [{"key": "movie:50", "status": "candidate", "size": 80 * G, "weight": 2.0},
+                {"key": "movie:3", "status": "candidate", "size": 500 * G, "weight": 1.7},      # déjà vu
+                {"key": "movie:51", "status": "excluded", "size": 900 * G, "weight": 1.45},     # déjà léger
+                {"key": "movie:52", "status": "excluded", "size": 9 * G, "weight": 9.0, "hand_excluded": True}]
+        assert space.potential(rows, {}, gains, checked) == {"bytes": 10 * G, "titles": 1, "lightened": 4, "tried": 16}
+        assert space.potential(rows, {}, gains[:2], checked) is None      # trop peu pour estimer
+        state.SLIM_RATIO = 0.6
+
+        def seen(*closest):
+            return {"result": "nothing", "explain": {"size": 100 * G, "score": 2000, "closest": [
+                {"stage": s, "size": z * G, "score": sc} for s, z, sc in closest]}}
+        near = {"a": seen((6, 68, 2000), (6, 64, 1900)), "b": seen((6, 75, 100)), "c": seen((4, 30, 2000)),
+                "d": {"result": "failed"}, "e": seen()}
+        by = {p["pct"]: p for p in space.ratio_preview(rows, near)}
+        assert (by[60]["queue"], by[60]["near"]) == (2, 0) and by[50]["queue"] == 1 and by[70]["queue"] == 3
+        assert (by[65]["near"], by[65]["near_bytes"]) == (1, 36 * G) and by[90]["near"] == 1    # b : score trop bas
+        state.SLIM_RATIO = 0.63
+        assert 63 in {p["pct"] for p in space.ratio_preview([], {})}
+    finally:
+        state.SLIM_LOW_SPACE, common.arr_api, state.SLIM_RATIO = saved
 
 
 def _test_pause_and_tick() -> None:

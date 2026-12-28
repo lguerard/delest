@@ -20,6 +20,8 @@ from .rules import (
     slim_mark_rejected, slim_movie_candidates, slim_new_kinds, slim_pick, _slim_poster, slim_season_candidates, slim_why_not,
 )
 
+from .space import low_space
+
 
 # Vérification d'un titre : recherche, grab, alertes, rythme
 
@@ -178,6 +180,7 @@ def slim_tick(now: Optional[float] = None) -> None:
                              "indexeurs reviennent (rien n'est marqué vérifié d'ici là).")
             continue
         floors = slim_floors(common.arr_api(target, "get", "/api/v3/qualitydefinition"))
+        st["by_size"] = low_space(target)     # st n'est pas réenregistré : relu plus bas
         if kind == "movie":
             cands = slim_movie_candidates(common.arr_api(target, "get", "/api/v3/movie") or [],
                                           st, floors, now)
