@@ -46,7 +46,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    testOptions { unitTests.isIncludeAndroidResources = true; unitTests.all { it.forkEvery = 1; it.maxParallelForks = 4; it.maxHeapSize = "2g" } } // CAP
     buildFeatures {
         compose = true
     }
@@ -66,6 +65,4 @@ dependencies {
     implementation(libs.coroutines.android)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")   // the real one: Android's is an empty shell in unit tests
-    testImplementation("org.robolectric:robolectric:4.14.1") // CAP
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0") // CAP
 }
