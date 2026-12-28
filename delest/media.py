@@ -10,7 +10,7 @@ import io
 import struct
 from typing import BinaryIO, Dict, Iterable, List, Optional, Set
 
-from .common import env
+from .common import env, fmt_size
 
 # Langues comparées : vide = toutes celles du fichier actuel ; sinon
 # seulement celles-ci (codes ISO 639-1, ex. "fr,en"), les autres pouvant
@@ -271,6 +271,14 @@ def _mkv_tracks_element(data: bytes) -> Dict[str, Set[str]]:
     return out
 
 
+def _mkv_element(f: BinaryIO, at: int):
+    """(id, taille, taille inconnue ?, début du contenu) de l'élément à ``at``."""
+    f.seek(at)
+    eid, _ = _vint(f, True)
+    size, unknown = _vint(f, False)
+    return eid, size, unknown, f.tell()
+
+
 def _mkv_tracks(f: BinaryIO) -> Dict[str, Set[str]]:
     eid, _ = _vint(f, True)
     if eid != _EBML:
@@ -283,34 +291,64 @@ def _mkv_tracks(f: BinaryIO) -> Dict[str, Set[str]]:
     seg_size, seg_unknown = _vint(f, False)
     seg_start = f.tell()
     seg_end = None if seg_unknown else seg_start + seg_size
-    tracks_at = None
-    while seg_end is None or f.tell() < seg_end:
+    # Les pistes sont d'ordinaire en tête. Un fichier retouché après coup
+    # (mkvpropedit) peut les avoir à la fin : elles sont alors dans l'index
+    # (SeekHead), qui peut lui-même renvoyer à un second index.
+    todo, seen = [], set()
+
+    def index(data: bytes) -> None:
+        for sid, seek in _ebml_children(data):
+            if sid != _SEEK:
+                continue
+            fields = dict(_ebml_children(seek))
+            at = seg_start + _uint(fields.get(_SEEKPOS, b""))
+            if _uint(fields.get(_SEEKID, b"")) in (_TRACKS, _SEEKHEAD) and at not in seen:
+                seen.add(at)
+                todo.append(at)
+
+    def tracks(size: int) -> Dict[str, Set[str]]:
+        if size > _MAX_ELEMENT:
+            raise UnreadableMedia("pistes trop grandes")
+        return _mkv_tracks_element(f.read(size))
+
+    at = seg_start                      # le premier bloc de données, une fois trouvé
+    while seg_end is None or at < seg_end:
         try:
-            eid, _ = _vint(f, True)
-            size, unknown = _vint(f, False)
+            eid, size, unknown, start = _mkv_element(f, at)
+        except (EOFError, UnreadableMedia):
+            break
+        if eid == _TRACKS:
+            return tracks(size)
+        if eid == _SEEKHEAD and size <= _MAX_ELEMENT:
+            index(f.read(size))
+        if eid == _CLUSTER or unknown:
+            break
+        at = start + size
+    while todo and len(seen) <= 16:
+        try:
+            eid, size, _, _ = _mkv_element(f, todo.pop(0))
+        except (EOFError, UnreadableMedia):    # index faux ou fichier incomplet
+            continue
+        if eid == _TRACKS:
+            return tracks(size)
+        if eid == _SEEKHEAD and size <= _MAX_ELEMENT:
+            index(f.read(size))
+    # Index absent ou faux : les blocs de données sautés un à un.
+    while seg_end is None or at < seg_end:
+        try:
+            eid, size, unknown, start = _mkv_element(f, at)
         except EOFError:
             break
-        start = f.tell()
+        except UnreadableMedia:
+            raise UnreadableMedia("données illisibles, fichier abîmé ou incomplet") from None
         if eid == _TRACKS:
-            if size > _MAX_ELEMENT:
-                raise UnreadableMedia("pistes trop grandes")
-            return _mkv_tracks_element(f.read(size))
-        if eid == _SEEKHEAD and size <= _MAX_ELEMENT:
-            for sid, seek in _ebml_children(f.read(size)):
-                if sid != _SEEK:
-                    continue
-                fields = dict(_ebml_children(seek))
-                if _uint(fields.get(_SEEKID, b"")) == _TRACKS:
-                    tracks_at = seg_start + _uint(fields.get(_SEEKPOS, b""))
-        if eid == _CLUSTER or unknown:
-            break                       # les données : les pistes sont avant, ou dans l'index
-        f.seek(start + size)
-    if tracks_at is not None:
-        f.seek(tracks_at)
-        eid, _ = _vint(f, True)
-        size, _ = _vint(f, False)
-        if eid == _TRACKS and size <= _MAX_ELEMENT:
-            return _mkv_tracks_element(f.read(size))
+            return tracks(size)
+        if unknown:
+            break
+        at = start + size
+    f.seek(0, 2)
+    if seg_end is not None and f.tell() < seg_end:
+        raise UnreadableMedia(f"fichier incomplet : {fmt_size(f.tell())} sur {fmt_size(seg_end)}")
     raise UnreadableMedia("pistes Matroska introuvables")
 
 

@@ -767,6 +767,30 @@ def selftest() -> None:
         seek = seekhead(len(seekhead(0)) + len(cluster))
         (t / "b.mkv").write_bytes(head + ebml(0x18538067, seek + cluster + tracks, unknown=True))
         assert media_tracks(str(t / "b.mkv")) == want
+        # index en chaîne (l'index de tête renvoie à un second, à la fin), pistes à la
+        # fin sans index, ou index faux : trouvées quand même
+        def index(*entries):
+            return ebml(0x114D9B74, b"".join(ebml(0x4DBB, ebml(0x53AB, bytes.fromhex(i))
+                                                  + ebml(0x53AC, p.to_bytes(4, "big"))) for i, p in entries))
+        n = len(index(("114D9B74", 0)))
+        chain = index(("114D9B74", n + len(cluster) + len(tracks))) + cluster + tracks \
+            + index(("1654AE6B", n + len(cluster)), ("114D9B74", 0))         # et une boucle
+        for name, body in (("chaine", chain), ("sans", cluster * 3 + tracks),
+                           ("faux", index(("1654AE6B", 5)) + cluster + tracks)):
+            (t / f"{name}.mkv").write_bytes(head + ebml(0x18538067, body))
+            assert media_tracks(str(t / f"{name}.mkv")) == want, name
+        (t / "chaine2.mkv").write_bytes(head + ebml(0x18538067, chain, unknown=True))
+        assert media_tracks(str(t / "chaine2.mkv")) == want
+        # incomplet, ou fini par des zéros (place réservée, jamais remplie) : dit comme tel
+        whole = head + ebml(0x18538067, index(("1654AE6B", n + len(cluster) * 9)) + cluster * 9 + tracks)
+        for name, data, why in (("coupe", whole[:400], "fichier incomplet : 400 o sur"),
+                                ("zeros", whole[:400] + b"\0" * (len(whole) - 400), "abîmé ou incomplet")):
+            (t / f"{name}.mkv").write_bytes(data)
+            try:
+                media_tracks(str(t / f"{name}.mkv"))
+                raise AssertionError(name)
+            except UnreadableMedia as exc:
+                assert why in str(exc), exc
 
         def box(kind: bytes, payload: bytes) -> bytes:
             return (8 + len(payload)).to_bytes(4, "big") + kind + payload
