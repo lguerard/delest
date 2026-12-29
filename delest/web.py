@@ -165,8 +165,9 @@ SLIM_UI_HTML = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
 # Polices et images de la page, servies ici : rien ne vient d'Internet.
 FONTS = {f"/fonts/{f.name}": f.read_bytes()
          for f in Path(__file__).with_name("fonts").glob("*.woff2")}
-IMAGES = {f"/img/{f.name}": f.read_bytes()
-          for f in Path(__file__).with_name("img").glob("*.webp")}
+IMAGE_TYPES = {".webp": "image/webp", ".png": "image/png"}
+IMAGES = {f"/img/{f.name}": (f.read_bytes(), IMAGE_TYPES[f.suffix])
+          for f in Path(__file__).with_name("img").iterdir() if f.suffix in IMAGE_TYPES}
 
 
 def slim_ui_server(port: int):
@@ -206,7 +207,8 @@ def slim_ui_server(port: int):
             elif path in FONTS:
                 self._send(200, FONTS[path], "font/woff2", cache="max-age=604800")
             elif path in IMAGES:
-                self._send(200, IMAGES[path], "image/webp", cache="max-age=604800")
+                body, ctype = IMAGES[path]
+                self._send(200, body, ctype, cache="max-age=604800")
             elif path == "/api/search":
                 from urllib.parse import parse_qs
                 try:
